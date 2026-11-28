@@ -1,0 +1,19 @@
+{
+    "name": "farepay/payment-panel",
+    "description": "FARE PAY - multi-tenant payment link admin panel (PHP 8.2 + SQLite).",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.2",
+        "ext-pdo_sqlite": "*",
+        "ext-curl": "*",
+        "ext-openssl": "*",
+        "ext-mbstring": "*",
+        "ext-dom": "*",
+        "ext-json": "*",
+        "dompdf/dompdf": "^3.1"
+    },
+    "config": {
+        "optimize-autoloader": true
+    }
+}

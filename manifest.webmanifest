@@ -1,0 +1,14 @@
+{
+  "name": "FARE PAY",
+  "short_name": "FARE PAY",
+  "description": "FARE PAY payment operations dashboard",
+  "start_url": "/admin",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#4f46e5",
+  "icons": [
+    { "src": "/assets/farepay-icon-192.png?v=3", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/farepay-icon.png?v=3", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

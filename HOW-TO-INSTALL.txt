@@ -1,0 +1,14 @@
+FARE PAY - install / update package
+===================================
+This one ZIP works both on a NEW domain and OVER your running site.
+
+- Your data travels as data/paylink.seed.sqlite (+ data/secret.seed.key).
+- If the site has NO database yet (or an empty one), FARE PAY installs this data by itself on the first page view.
+- If the site already has its database, that live database is NEVER replaced - the seed files are simply removed.
+
+Steps (cPanel):
+1. File Manager -> public_html -> Settings -> tick "Show Hidden Files".
+2. Upload this ZIP, right-click -> Extract, allow overwriting files. Do NOT delete the data/ folder.
+3. data/ folder -> Change Permissions -> 775.
+4. Open https://YOUR-DOMAIN/admin and log in as usual.
+5. Phone alerts: open the site on each phone and tap "Enable alerts" once (FARE PAY now has its own alert keys).

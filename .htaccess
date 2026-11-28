@@ -1,0 +1,28 @@
+# FARE PAY front-controller routing for Apache (mod_rewrite + PHP-FPM/mod_php).
+# On the PHP built-in server this file is ignored (router.php handles routing).
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Never serve the private data folder (DB, secret.key, generated PDFs) even
+    # though the files exist. Documents are delivered via the /admin/.../doc route.
+    RewriteRule ^data(/|$) - [F,L]
+
+    # Serve real existing files and directories directly (assets, etc.)
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Everything else goes through the single front controller.
+    RewriteRule ^ router.php [L]
+</IfModule>
+
+# Never serve the database, secrets or key files over HTTP.
+<FilesMatch "\.(sqlite|sqlite3|db|key|env)$">
+    Require all denied
+</FilesMatch>
+
+# Block direct access to the internal folders (documents are served via /admin routes).
+RedirectMatch 404 ^/(data|lib|controllers|scripts|views|memory|test_reports)(/|$)
+RedirectMatch 404 ^/vendor/.*\.php$
+RedirectMatch 404 ^/bootstrap\.php$
