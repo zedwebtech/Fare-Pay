@@ -10,6 +10,7 @@ function staff_route(array $seg, string $method): void {
     $sid = (int)$staff['id'];
 
     if (count($seg) === 1) { staff_home($staff); return; }
+    if (($seg[1] ?? '') === 'ai-search' && $method === 'POST') { ais_endpoint($staff); return; }
 
     if (($seg[1] ?? '') === 'company') {
         $cid = (int)($seg[2] ?? 0);
@@ -36,7 +37,8 @@ function staff_home(array $staff): void {
     layout_head('My Companies'); staff_topbar($staff);
     echo '<main class="max-w-4xl mx-auto px-4 py-8" data-testid="staff-home">'; render_flashes();
     echo '<h1 class="text-xl font-extrabold text-slate-800 mb-1">Your Companies</h1>';
-    echo '<p class="text-sm text-slate-500 mb-6">Select a company to view its customers and payment links.</p>';
+    echo '<p class="text-sm text-slate-500 mb-4">Select a company to view its customers and payment links.</p>';
+    if ($cids) echo '<div class="mb-6" data-testid="ais-bar">' . ais_bar_html($staff) . '</div>';
     if (!$cids) {
         echo '<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-slate-400 text-sm">You have not been assigned to any company yet. Please contact your administrator.</div>';
     } else {
@@ -108,6 +110,7 @@ function staff_customers_page(array $staff, array $company, bool $portal = true)
     $self = '/staff/company/'.$cid.'/'.$tab;
 
     staff_company_shell($staff, $company, $portal ? 'Portal Customers' : 'Recent Transactions', $tab);
+    if (!$portal) echo '<div class="mb-5" data-testid="ais-bar">' . ais_bar_html($staff) . '</div>';
     echo '<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6" data-testid="staff-'.$tab.'-stats">';
     if ($portal) {
         echo stat_card('Total Revenue (net)', money($revenue), $revenue < 0 ? 'rose' : 'emerald');

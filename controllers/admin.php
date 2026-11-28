@@ -166,6 +166,9 @@ function admin_route(array $seg, string $method): void {
     // /admin/prefix-report (sales per prefix / staff user, company by company)
     if (($seg[1] ?? '') === 'prefix-report') { admin_prefix_report_page(); return; }
 
+    // /admin/ai-search: "Ask FARE PAY AI" customer finder (JSON)
+    if (($seg[1] ?? '') === 'ai-search' && $method === 'POST') { ais_endpoint(null); return; }
+
     // /admin/customers (all customers across every company) + detail
     if (($seg[1] ?? '') === 'customers') {
         if (($seg[2] ?? '') === 'ping') { admin_customers_ping(); return; }
@@ -609,6 +612,7 @@ function admin_companies_grid(): void {
     if ($isDash) {
         echo '<div><h1 class="text-2xl font-extrabold text-slate-800" data-testid="page-heading">Dashboard</h1>';
         echo '<p class="text-sm text-slate-500">Revenue &amp; performance across all companies</p></div>';
+        echo '<div class="order-last w-full sm:order-none sm:w-auto" data-testid="ais-bar">' . ais_bar_html(null) . '</div>';
     } else {
         echo '<div><h1 class="text-2xl font-extrabold text-slate-800" data-testid="page-heading">'.($view==='hidden'?'Hidden Companies':'Active Companies').'</h1>';
         echo '<p class="text-sm text-slate-500">'.$coTotal.($hasFilter?' matching':'').' compan'.($coTotal===1?'y':'ies').'</p></div>';
