@@ -2166,7 +2166,7 @@ function admin_link_subtabs(int $cid, string $active): void {
     }
     $kc['sent'] = (int)db()->query("SELECT COUNT(*) FROM link_sends s WHERE s.company_id=$cid AND ".sql_send_unpaid('s'))->fetchColumn();
     $tabs = ['general' => 'General Payment Links', 'specific' => 'Specific Payment Links', 'sent' => '&#9993; Links Sent to Customers'];
-    $hint = ['general' => 'The customer enters the amount on the checkout page.', 'specific' => 'Fixed-price links - the customer pays exactly the amount you set.', 'sent' => 'Email a link to one customer and follow opens, retries, declines and payment. Specific links you send yourself (outside the panel) show up here as <b>Sent outside</b> once the customer tries to pay.'];
+    $hint = ['general' => 'The customer enters the amount on the checkout page.', 'specific' => 'Fixed-price links - the customer pays exactly the amount you set.', 'sent' => 'Only links still waiting for the customer (not opened, opened, declined, pending). Paid ones move to Portal Customers at once. Specific links you send yourself show up here as <b>Sent outside</b> once the customer tries to pay.'];
     echo '<div class="flex flex-wrap items-center gap-2 mb-5" data-testid="link-kind-tabs">';
     foreach ($tabs as $k => $label) {
         $cls = $k === $active ? 'bg-slate-900 text-white shadow-sm' : 'bg-white text-slate-500 ring-1 ring-slate-200 hover:text-slate-800';
@@ -4428,7 +4428,10 @@ function customers_filter(array $company): array {
     $gateway = (string)($_GET['gateway'] ?? '');
     $status = strtolower(trim((string)($_GET['status'] ?? '')));
     $last4 = substr(preg_replace('/\D+/', '', (string)($_GET['last4'] ?? '')), -4);
+    $via = in_array($_GET['via'] ?? '', ['portal', 'outside'], true) ? (string)$_GET['via'] : '';
     $where = ['o.company_id = ?', sql_visible_orders('o')]; $params = [$cid];
+    // How the link reached the customer: emailed from the portal (private link) or shared outside it.
+    if ($via !== '') $where[] = 'o.link_id IN (SELECT id FROM payment_links WHERE COALESCE(link_kind,\'general\')' . ($via === 'portal' ? '=' : '<>') . '\'sent\')';
     // Status: a specific filter overrides the default "completed only" view so the
     // admin can also pull up failed / pending / on-hold / chargeback transactions.
     $statusClause = status_filter_clause($status, 'o');
@@ -4444,7 +4447,7 @@ function customers_filter(array $company): array {
     if ($prefix === 'none') { $where[] = 'COALESCE(o.prefix_id, cp.prefix_id) IS NULL'; }
     elseif ($prefix !== '' && $prefix !== 'all') { $where[] = 'CAST(COALESCE(o.prefix_id, cp.prefix_id) AS INTEGER) = ?'; $params[] = (int)$prefix; }
     $sql = ' FROM orders o LEFT JOIN customer_prefixes cp ON cp.company_id=o.company_id AND cp.customer_email=o.customer_email WHERE '.implode(' AND ', $where);
-    return ['sql' => $sql, 'params' => $params, 'filters' => compact('from','to','name','email','phone','prefix','gateway','last4','status')];
+    return ['sql' => $sql, 'params' => $params, 'filters' => compact('from','to','name','email','phone','prefix','gateway','last4','status','via')];
 }
 function admin_prefixes_page(): void {
     $prefixes = all_prefixes();
@@ -4788,7 +4791,7 @@ function render_txn_table(array $rows, array $prefixes, bool $showCompany, strin
         echo '<tr class="border-t border-slate-100 hover:bg-slate-50/70 transition-colors" data-testid="txn-row-' . $uidH . '">';
         echo '<td class="pl-5 pr-2 py-2.5 whitespace-nowrap align-middle pl-dt"><div class="pl-date"><span class="d">' . h(date('j', $ts)) . '</span><span class="m">' . h(date('M', $ts)) . '</span></div><div class="t">' . h(date('Y', $ts)) . ' &middot; ' . h(date('H:i', $ts)) . '</div></td>';
         echo '<td class="px-2 py-2.5 align-middle min-w-0 pl-cust"><div class="min-w-0"><div class="flex items-center gap-2 min-w-0"><span class="font-semibold text-slate-800 break-words" title="' . h($o['customer_name'] ?: 'Customer') . '">' . h($o['customer_name'] ?: 'Customer') . '</span>'
-            . (link_send_for_order($o) ? '<span class="shrink-0 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700" data-testid="txn-sent-link-' . $uidH . '" title="Through a payment link emailed to this customer">&#9993; Sent link</span>' : '')
+            . order_link_source_badge($o, 'txn-link-source-' . $o['uid'])
             . ($showCompany ? '<span class="pl-co break-words" title="' . h($o['company_name'] ?? '') . '">' . h($o['company_name'] ?? '') . '</span>' : '')
             . (!$readonly && (int)($o['prefix_id'] ?? 0) > 0 && isset($pmap[(int)$o['prefix_id']]) ? '<span class="shrink-0 rounded-md bg-brand-50 text-brand-700 ring-1 ring-brand-200 font-extrabold text-[10px] px-1.5 py-0.5" data-testid="txn-prefix-badge-' . $uidH . '" title="Sale tagged to this prefix' . (isset(prefix_owner_map()[(int)$o['prefix_id']]) ? ' (user ' . h(prefix_owner_map()[(int)$o['prefix_id']]) . ')' : '') . '">' . h($pmap[(int)$o['prefix_id']]) . '</span>' : '') . '</div>'
             . '<div class="text-[11px] text-slate-400 break-words" title="' . h($email) . '">' . h($email ?: '-') . '</div>'
@@ -5297,7 +5300,7 @@ function admin_all_customers_page(): void {
         $uidr = h($r['uid']);
         $badge = $r['status']==='paid' ? 'bg-emerald-100 text-emerald-700' : ($r['status']==='failed' ? 'bg-rose-100 text-rose-700' : ($r['status']==='refunded' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'));
         echo '<tr class="border-b '.($r['status']==='disputed' ? 'bg-rose-50 hover:bg-rose-100' : 'border-slate-50 hover:bg-slate-50').' cursor-pointer" onclick="plToggleCust(\''.$uidr.'\')" data-testid="all-customers-row">';
-        echo '<td class="px-4 py-3 pl-full"><div class="flex items-center gap-2 min-w-0"><span id="cust-chev-'.$uidr.'" class="text-slate-300 text-xs transition-transform shrink-0" style="transform:rotate(0deg)">&#9654;</span><div class="min-w-0"><div class="font-semibold text-slate-800">'.h($r['customer_name'] ?: 'Customer').(link_send_for_order($r) ? ' <span class="ml-1 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 align-middle" data-testid="all-customers-sent-link-'.$uidr.'" title="Paid through a payment link emailed to this customer">&#9993; Sent link</span>' : '').'</div><div class="text-xs text-slate-400 break-all">'.h($r['customer_email'] ?: '-').' &middot; '.h($r['customer_phone'] ?: '-').'</div></div></div></td>';
+        echo '<td class="px-4 py-3 pl-full"><div class="flex items-center gap-2 min-w-0"><span id="cust-chev-'.$uidr.'" class="text-slate-300 text-xs transition-transform shrink-0" style="transform:rotate(0deg)">&#9654;</span><div class="min-w-0"><div class="font-semibold text-slate-800">'.h($r['customer_name'] ?: 'Customer').(' '.order_link_source_badge($r, 'all-customers-link-source-'.$r['uid'])).'</div><div class="text-xs text-slate-400 break-all">'.h($r['customer_email'] ?: '-').' &middot; '.h($r['customer_phone'] ?: '-').'</div></div></div></td>';
         $isSale = in_array((string)$r['status'], ['paid','disputed','refunded','partially_refunded'], true);
         echo '<td class="px-4 py-3 text-slate-600"><div class="font-semibold text-slate-700" data-testid="ac-company-'.$uidr.'">'.h($r['company_name']).'</div>'
             .($isSale ? '<div class="mt-1" onclick="event.stopPropagation()" data-testid="ac-prefix-'.$uidr.'" title="Prefix (staff user) this sale belongs to">'.prefix_selector((int)$r['company_id'], (string)$r['customer_email'], (int)($r['prefix_id'] ?? 0) ?: null, $acPrefixes, $_SERVER['REQUEST_URI'] ?? '/admin/customers', (string)$r['uid']).'</div>' : '').'</td>';
@@ -5607,6 +5610,7 @@ function admin_customers_page(array $company): void {
     echo '<option value="">All</option><option value="none"'.($flt['prefix']==='none'?' selected':'').'>No prefix</option>';
     foreach ($prefixes as $p) echo '<option value="'.(int)$p['id'].'"'.($flt['prefix']===(string)$p['id']?' selected':'').'>'.h($p['code']).'</option>';
     echo '</select></div>';
+    echo '<div><label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Link sent</label><select name="via" data-testid="filter-via" class="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs bg-white outline-none focus:ring-2 focus:ring-brand-500"><option value="">All</option><option value="portal"'.($flt['via']==='portal'?' selected':'').'>&#9993; Sent from portal</option><option value="outside"'.($flt['via']==='outside'?' selected':'').'>&#8599; Link sent outside</option></select></div>';
     echo '<div class="flex gap-2"><button data-pl-search data-testid="filter-apply-btn" class="flex-1 rounded-lg bg-brand-500 text-white text-xs font-bold px-3 py-2 hover:bg-brand-600">Apply</button><a href="/admin/company/'.$cid.'/customers" class="rounded-lg border border-slate-200 text-slate-500 text-xs font-semibold px-3 py-2 hover:bg-slate-100">Clear</a></div>';
     echo '<div style="grid-column:1/-1">'.date_range_presets_html('customers').'</div>';
     echo '</form>';

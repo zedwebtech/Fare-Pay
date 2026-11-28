@@ -24,6 +24,13 @@ $order = function (int $lid, string $status, string $email, string $name, float 
     return $uid;
 };
 if ($cmd === 'order') { echo $order((int)$argv[2], (string)$argv[3], 'late@example.com', 'Late Customer', (float)db()->query('SELECT amount FROM payment_links WHERE id=' . (int)$argv[2])->fetchColumn()), "\n"; link_send_sync_outside($cid); exit(0); }
+if ($cmd === 'bulk') {
+    // N waiting sends (saved, not emailed) of one General link, for paging tests.
+    db()->prepare("INSERT INTO payment_links (company_id, token, title, amount, currency, active, created_at, open_amount, pay_method, link_kind) VALUES (?,?,?,0,'USD',1,?,1,'paypal','general')")->execute([$cid, rand_token(6), 'QA Bulk general', gmdate('c')]);
+    $gl = db()->query('SELECT * FROM payment_links WHERE id=' . (int)db()->lastInsertId())->fetch();
+    for ($i = 1; $i <= (int)($argv[2] ?? 25); $i++) link_send_create($co, $gl, ['name' => 'Bulk Customer ' . $i, 'email' => 'bulk' . $i . '@example.com', 'staff_id' => 0], false);
+    echo "bulk done\n"; exit(0);
+}
 $mk = function (string $title, float $amt) use ($cid): int {
     db()->prepare("INSERT INTO payment_links (company_id, token, title, amount, currency, active, created_at, open_amount, pay_method, link_kind) VALUES (?,?,?,?,'USD',1,?,0,'paypal','specific')")->execute([$cid, rand_token(6), $title, $amt, gmdate('c', time() - 3600)]);
     return (int)db()->lastInsertId();

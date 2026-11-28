@@ -10,5 +10,8 @@
     },
     "signaturefont": {
         "normal": "signaturefont_normal_25fcc46c0d903c34df54c5aea0a64686"
+    },
+    "sigf-yellowtail": {
+        "normal": "sigf_yellowtail_normal_6166e5967dc34e72f97952d85902dd78"
     }
 }

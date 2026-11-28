@@ -44,16 +44,16 @@ function ls_in_filter(array $r, string $f): bool {
     };
 }
 
-/* All sends of a company with their attempts, mail row and computed state. */
-function ls_rows(int $cid, string $q): array {
+/* All sends of a company with their attempts, mail row and computed state ($waiting: only the ones nobody has paid yet). */
+function ls_rows(int $cid, string $q, bool $waiting = false): array {
     link_send_fix_old_opens();
     link_send_fix_opens_v2();
     link_send_sync_outside($cid);
-    $sql = 'SELECT * FROM link_sends WHERE company_id=? AND COALESCE(outside,0)<2';
+    $sql = 'SELECT s.* FROM link_sends s WHERE s.company_id=? AND COALESCE(s.outside,0)<2' . ($waiting ? ' AND ' . sql_send_unpaid('s') : '');
     $args = [$cid];
-    if (ls_sid()) { $sql .= ' AND staff_id=?'; $args[] = ls_sid(); }
-    if ($q !== '') { $sql .= ' AND (customer_name LIKE ? OR customer_email LIKE ? OR title LIKE ?)'; $like = '%' . $q . '%'; array_push($args, $like, $like, $like); }
-    $st = db()->prepare($sql . ' ORDER BY created_at DESC, id DESC LIMIT 300'); $st->execute($args);
+    if (ls_sid()) { $sql .= ' AND s.staff_id=?'; $args[] = ls_sid(); }
+    if ($q !== '') { $sql .= ' AND (s.customer_name LIKE ? OR s.customer_email LIKE ? OR s.title LIKE ?)'; $like = '%' . $q . '%'; array_push($args, $like, $like, $like); }
+    $st = db()->prepare($sql . ' ORDER BY s.created_at DESC, s.id DESC' . ($waiting ? '' : ' LIMIT 300')); $st->execute($args);
     $out = [];
     foreach ($st->fetchAll() as $s) {
         $orders = link_send_orders($s);
@@ -90,17 +90,15 @@ function admin_link_sends_page(array $company): void {
     $q = trim((string)($_GET['q'] ?? ''));
     $f = (string)($_GET['f'] ?? 'all');
     if (!isset(LS_FILTERS[$f])) $f = 'all';
-    $rows = ls_rows($cid, $q);
-    // Paid sends stay here 24 hours (green "Payment completed"), then live only under Customers / All Customers.
-    $fresh = fn($r) => match ($r['state'][0]) { 'paid' => ls_paid_at($r['orders']) > time() - 86400, 'closed' => (int)strtotime((string)($r['state'][3] ?? '')) > time() - 86400, default => true };
-    $paidRows = array_values(array_filter($rows, fn($r) => !$fresh($r)));
-    $open = array_values(array_filter($rows, $fresh));
+    // Only links still waiting for the customer (not opened, opened, declined, pending...). Paid ones - here or on the
+    // link sent outside - leave at once: they are under Portal Customers / PayPal Direct Customers.
+    $open = ls_rows($cid, $q, true);
     $counts = [];
     foreach (array_keys(LS_FILTERS) as $k) $counts[$k] = count(array_filter($open, fn($r) => ls_in_filter($r, $k)));
-    $all = $q === '' ? $rows : ls_rows($cid, '');
     $shown = array_values(array_filter($open, fn($r) => ls_in_filter($r, $f)));
     $openUid = (string)($_GET['open'] ?? '');
-    if (($_GET['frag'] ?? '') === '1') { echo ls_list_html($company, $shown, $paidRows, $openUid, $q, $f); return; }
+    $stats = ls_stats($cid);
+    if (($_GET['frag'] ?? '') === '1') { echo ls_list_html($company, $shown, $stats['paid'] > 0, $openUid, $q, $f); return; }
 
     if (ls_sid()) {
         staff_company_shell(ls_ctx()['staff'], $company, 'Links Sent to Customers', 'links', 'sent');
@@ -115,18 +113,12 @@ function admin_link_sends_page(array $company): void {
     echo '<div class="grid grid-cols-1 lg:grid-cols-5 gap-6">';
     echo '<div class="lg:col-span-2">' . ls_send_form($company) . '</div>';
     echo '<div class="lg:col-span-3 space-y-4">';
-    $paidSum = 0.0; $opened = 0; $paidN = 0;
-    foreach ($all as $r) {
-        foreach ($r['orders'] as $o) if ((string)$o['status'] === 'paid') $paidSum += (float)$o['amount'] * ((float)($o['fx_usd'] ?? 0) > 0 ? (float)$o['fx_usd'] : (currency_is_usd((string)$o['currency']) ? 1.0 : 0.0));
-        if (ls_in_filter($r, 'opened')) $opened++;
-        if ($r['state'][0] === 'paid') $paidN++;
-    }
-    $stat = fn(string $k, string $label, string $val, string $tone) => '<div class="rounded-2xl bg-white border border-slate-100 shadow-sm px-4 py-3" data-testid="ls-stat-' . $k . '"><p class="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">' . $label . '</p><p class="mt-0.5 text-xl font-extrabold ' . $tone . '">' . $val . '</p></div>';
+    $stat = fn(string $k, string $label, string $val, string $tone, string $href = '') => '<' . ($href !== '' ? 'a href="' . h($href) . '" title="Paid customers are under Portal Customers"' : 'div') . ' class="block rounded-2xl bg-white border border-slate-100 shadow-sm px-4 py-3' . ($href !== '' ? ' transition-colors hover:border-emerald-300' : '') . '" data-testid="ls-stat-' . $k . '"><p class="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">' . $label . '</p><p class="mt-0.5 text-xl font-extrabold ' . $tone . '">' . $val . '</p></' . ($href !== '' ? 'a' : 'div') . '>';
     echo '<div class="grid grid-cols-2 sm:grid-cols-4 gap-3">';
-    echo $stat('sent', 'Sent', (string)count($all), 'text-slate-800');
-    echo $stat('opened', 'Email opened', (string)$opened, 'text-emerald-600');
-    echo $stat('paid', 'Paid', (string)$paidN, 'text-emerald-600');
-    echo $stat('collected', 'Collected', money($paidSum), 'text-emerald-600');
+    echo $stat('sent', 'Sent', (string)$stats['sent'], 'text-slate-800');
+    echo $stat('waiting', 'Waiting', (string)count($open), 'text-amber-600');
+    echo $stat('paid', 'Paid &rarr; Portal Customers', (string)$stats['paid'], 'text-emerald-600', (ls_sid() ? '/staff/company/' : '/admin/company/') . $cid . '/customers');
+    echo $stat('collected', 'Collected', money($stats['collected']), 'text-emerald-600');
     echo '</div>';
     echo '<div class="flex flex-wrap items-center gap-2" data-testid="ls-filters">';
     foreach (LS_FILTERS as $k => $label) {
@@ -138,7 +130,7 @@ function admin_link_sends_page(array $company): void {
     echo '<input name="q" value="' . h($q) . '" placeholder="Search name, email, title" data-testid="ls-search-input" class="w-48 sm:w-56 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-brand-500"></form>';
     echo '</div>';
     echo '<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400" data-testid="ls-live-indicator"><span class="inline-flex items-center gap-2"><span class="relative flex h-2 w-2"><span class="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping"></span><span class="relative inline-flex h-2 w-2 rounded-full bg-emerald-500"></span></span>Live &middot; updates automatically</span><span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-emerald-500"></span>Green box = done (email opened, link clicked, paid)</span><span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-rose-500"></span>Red box = declined, with the reason</span><span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm border border-dashed border-slate-400"></span>Gray box = not yet</span></div>';
-    echo '<div id="ls-list">' . ls_list_html($company, $shown, $paidRows, $openUid, $q, $f) . '</div>';
+    echo '<div id="ls-list">' . ls_list_html($company, $shown, $stats['paid'] > 0, $openUid, $q, $f) . '</div>';
     echo '</div></div></main>';
     echo ls_page_js();
     layout_foot();
@@ -188,14 +180,30 @@ function ls_send_form(array $company): string {
     return $o;
 }
 
-function ls_list_html(array $company, array $rows, array $paidRows, string $openUid, string $q, string $f): string {
+/* Sent links + stats over every send (paid ones included): [sent, paid, collected in USD]. */
+function ls_stats(int $cid): array {
+    $w = 's.company_id=' . $cid . ' AND COALESCE(s.outside,0)<2' . (ls_sid() ? ' AND s.staff_id=' . ls_sid() : '');
+    $sent = (int)db()->query("SELECT COUNT(*) FROM link_sends s WHERE $w")->fetchColumn();
+    $po = db()->query("SELECT s.id sid, o.status, o.amount, o.currency, o.fx_usd FROM link_sends s JOIN orders o ON o.link_id=s.link_id WHERE $w AND o.status IN ('paid','partially_refunded','refunded','disputed')")->fetchAll();
+    $sum = 0.0;
+    foreach ($po as $o) if ((string)$o['status'] === 'paid') $sum += (float)$o['amount'] * ((float)($o['fx_usd'] ?? 0) > 0 ? (float)$o['fx_usd'] : (currency_is_usd((string)$o['currency']) ? 1.0 : 0.0));
+    return ['sent' => $sent, 'paid' => count(array_unique(array_column($po, 'sid'))), 'collected' => $sum];
+}
+
+/* The waiting cards, 10 per page by default (page size 10 / 50 / 100 / 200 / 300). */
+function ls_list_html(array $company, array $rows, bool $anyPaid, string $openUid, string $q, string $f): string {
     $o = '';
     if (!$rows) {
-        return $o . '<div class="rounded-3xl border border-dashed border-slate-300 bg-white p-12 text-center" data-testid="ls-empty"><p class="text-3xl">&#9993;&#65039;</p><p class="mt-2 font-bold text-slate-700">' . ($q !== '' || $f !== 'all' ? 'No open sent links match this view' : ($paidRows ? 'Nothing waiting - every sent link is paid' : 'No links sent yet')) . '</p><p class="mt-1 text-sm text-slate-400">Pending, not opened and declined links show here. Paid ones move to Customers.</p></div>';
+        return $o . '<div class="rounded-3xl border border-dashed border-slate-300 bg-white p-12 text-center" data-testid="ls-empty"><p class="text-3xl">&#9993;&#65039;</p><p class="mt-2 font-bold text-slate-700">' . ($q !== '' || $f !== 'all' ? 'No waiting links match this view' : ($anyPaid ? 'Nothing waiting - every sent link is paid' : 'No links sent yet')) . '</p><p class="mt-1 text-sm text-slate-400">Only links the customer has not paid yet show here (not opened, opened, declined, pending). Paid ones are under Portal Customers.</p></div>';
     }
+    [$per, $page, $allowed] = pager_params(10);
+    $total = count($rows);
+    $page = min($page, max(1, (int)ceil($total / $per)));
     $o .= '<div class="space-y-3" data-testid="ls-list">';
-    foreach ($rows as $r) $o .= ls_card($company, $r, $openUid);
-    return $o . '</div>';
+    foreach (array_slice($rows, ($page - 1) * $per, $per) as $r) $o .= ls_card($company, $r, $openUid);
+    $o .= '</div>';
+    $extra = array_filter(['f' => $f === 'all' ? '' : $f, 'q' => $q]);
+    return $o . '<div class="mt-3 bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">' . str_replace('border-t border-slate-100', '', pager_bar($total, $page, $per, $allowed, ls_tab_url((int)$company['id'], 'sent'), $extra, 'ls-pager')) . '</div>';
 }
 
 /* Full history of the links sent to one customer - used on the Customers / All Customers pages. */
@@ -328,13 +336,13 @@ function ls_card_side(array $company, array $s, array $orders, string $url, stri
     if (trim((string)($s['bounced_at'] ?? '')) !== '') $o .= '<div class="rounded-xl bg-rose-50 border border-rose-100 px-3 py-2.5 text-xs text-rose-700" data-testid="ls-bounce-' . $uidH . '"><b>Email bounced:</b> ' . h((string)$s['bounce_reason']) . '. ' . (ls_sid() ? 'Ask the admin to correct the address.' : 'Use <b>Edit &amp; resend</b> to correct the address.') . '</div>';
     if ($sk === 'closed' && ($c = link_send_closed($s))) {
         // Paid another way: this link is switched off so the customer cannot pay twice.
-        $o .= '<div class="rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-semibold text-white" data-testid="ls-closed-note-' . $uidH . '">&#10003; ' . h($c['label']) . ($c['ref'] !== '' ? ' (the same Specific link you sent the customer yourself)' : '') . '. This link was switched off so nobody can pay it twice. This card leaves the list 24 hours later.</div>';
+        $o .= '<div class="rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-semibold text-white" data-testid="ls-closed-note-' . $uidH . '">&#10003; ' . h($c['label']) . ($c['ref'] !== '' ? ' (the same Specific link you sent the customer yourself)' : '') . '. This link was switched off so nobody can pay it twice. The customer is under Portal Customers.</div>';
         if ($c['ref'] !== '' && !ls_sid()) $o .= '<a href="/admin/company/' . $cid . '/txn/' . h($c['ref']) . '" class="' . $btn . ' bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900" data-testid="ls-closed-txn-' . $uidH . '">View the payment &rarr;</a>';
         return $o;
     }
     if (ls_paid_at($orders) > 0) {
-        // Paid: nothing left to send - the customer is under Customers; this card leaves the list 24 h after payment.
-        $o .= '<div class="rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-semibold text-white" data-testid="ls-paid-note-' . $uidH . '">&#10003; Paid' . ($out ? ' on the link you sent outside the panel' : '') . '. Added to Customers' . (!ls_sid() ? ' and All Customers' : '') . '. This card leaves the list 24 hours after the payment.</div>';
+        // Paid: nothing left to send - the customer is under Portal Customers (the list itself shows waiting links only).
+        $o .= '<div class="rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-semibold text-white" data-testid="ls-paid-note-' . $uidH . '">&#10003; Paid' . ($out ? ' on the link you sent outside the panel' : '') . '. Added to Portal Customers' . (!ls_sid() ? ' and All Customers' : '') . '.</div>';
         $o .= '<div class="flex flex-wrap gap-2 pt-1"><a href="' . h($url) . '" target="_blank" class="' . $btn . ' bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900" data-testid="ls-open-link-' . $uidH . '">Open &#8599;</a>';
         $o .= '<a href="' . h(ls_customer_url($cid, (string)end($orders)['customer_email'])) . '" class="' . $btn . ' bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900" data-testid="ls-view-customer-' . $uidH . '">Customer</a></div>';
         return $o;

@@ -95,6 +95,21 @@ function sql_send_unpaid(string $s = 's'): string {
 /* A Specific link you shared outside the panel (copied into your own email / chat / text). */
 function link_send_is_outside(array $s): bool { return (int)($s['outside'] ?? 0) === 1; }
 
+/* How the customer got the link they paid on: emailed from this portal, or a link you shared outside it (own email / chat / text). */
+function order_link_source(array $o): ?array {
+    static $kind = null;
+    if ($kind === null) $kind = array_column(db()->query("SELECT id, COALESCE(link_kind,'general') k FROM payment_links")->fetchAll(), 'k', 'id');
+    $lid = (int)($o['link_id'] ?? 0);
+    if ($lid <= 0 || !isset($kind[$lid])) return null;
+    return $kind[$lid] === 'sent'
+        ? ['portal', '&#9993; Sent from portal', 'Paid through the payment link emailed to this customer from this portal', 'bg-emerald-100 text-emerald-700']
+        : ['outside', '&#8599; Link sent outside', 'Paid on a ' . ($kind[$lid] === 'specific' ? 'Specific' : 'General') . ' link you shared outside the portal (your own email, chat or text)', 'bg-indigo-100 text-indigo-700'];
+}
+function order_link_source_badge(array $o, string $testid): string {
+    $s = order_link_source($o);
+    return $s ? '<span class="shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-bold align-middle ' . $s[3] . '" data-testid="' . h($testid) . '" data-source="' . $s[0] . '" title="' . h($s[2]) . '">' . $s[1] . '</span>' : '';
+}
+
 /* The customer's first payment attempt on a Specific link shared outside the panel moves it to "Links Sent to
  * Customers", marked "Sent outside", with the name and email typed at checkout. A Specific link paid on its own
  * address also closes the private copies emailed from the panel, so nobody can pay it twice. */
