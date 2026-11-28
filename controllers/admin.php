@@ -3283,30 +3283,11 @@ function admin_backup_page(): void {
     $isMy = db_is_mysql();
     echo '<div class="mb-5 text-xs font-semibold inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full '.($isMy?'bg-sky-50 text-sky-700':'bg-slate-100 text-slate-600').'" data-testid="backup-db-engine"><span class="h-1.5 w-1.5 rounded-full '.($isMy?'bg-sky-500':'bg-slate-400').'"></span>Database engine: '.($isMy?'MySQL / MariaDB':'SQLite (built-in file)').'</div>';
 
-    // Full project download (with live data) - the true "never lose anything" button.
-    echo '<div class="bg-white rounded-2xl border-2 border-brand-100 shadow-sm p-6 mb-5" data-testid="project-download-card">';
-    echo '<h2 class="font-bold text-slate-800 flex items-center gap-2 mb-1">&#128230; Download Full Project (with live data)</h2>';
-    echo '<p class="text-xs text-slate-500 mb-4">One click gives you a compact ZIP of the <b>entire website + all current customers</b> (code, database with the very last sale, encryption key). Generated PDFs and caches are left out - the app re-creates them on demand. It also contains a <b><code>database/</code> folder</b> with a MySQL config template and import instructions; the phpMyAdmin-ready <code>.sql</code> dump is the separate download below.</p>';
-    echo '<a href="/admin/backup/project" data-testid="project-download-btn" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-brand-500 to-indigo-700 text-white font-semibold shadow-lg shadow-indigo-200 hover:opacity-95">&#8681; Download full project (.zip)</a>';
+    // Full project (code + live data) and database-only (.sql for phpMyAdmin) downloads.
+    echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 mb-5 flex flex-wrap gap-3" data-testid="project-download-card">';
+    echo '<a href="/admin/backup/project" data-testid="project-download-btn" title="Whole website + live data" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-brand-500 to-indigo-700 text-white font-semibold shadow-lg shadow-indigo-200 hover:opacity-95">&#8681; Full Project</a>';
+    echo '<a href="/admin/backup/sql" data-testid="sql-export-btn" title="MySQL .sql for phpMyAdmin" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 text-white font-semibold hover:bg-slate-700">&#8681; Database</a>';
     echo '</div>';
-
-    // Database as MySQL .sql (phpMyAdmin) + migration guide.
-    echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 mb-5" data-testid="sql-export-card">';
-    echo '<h2 class="font-bold text-slate-800 flex items-center gap-2 mb-1">&#128451;&#65039; Download Database (.sql) &mdash; for phpMyAdmin</h2>';
-    echo '<p class="text-xs text-slate-500 mb-4">A ZIP containing only a MySQL-ready <code>.sql</code> file (schema + all data, tested against MySQL/MariaDB strict mode). In <b>phpMyAdmin</b> pick your database &rarr; Import &rarr; choose this ZIP (or the extracted .sql) &rarr; Go. Use this to move your data onto a MySQL database on Namecheap / GoDaddy / BigRock.</p>';
-    echo '<a href="/admin/backup/sql" data-testid="sql-export-btn" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 text-white font-semibold hover:bg-slate-700">&#8681; Download database (.sql in .zip)</a>';
-    echo '<div class="mt-4 rounded-xl bg-sky-50 border border-sky-200 p-4 text-xs text-sky-800 leading-relaxed">';
-    echo '<div class="font-bold mb-1">Switch this app to your MySQL database (optional):</div>';
-    echo '<ol class="list-decimal pl-5 space-y-1">'
-        . '<li>In cPanel create a MySQL database + user (note the DB name, user, password, host).</li>'
-        . '<li>Open <b>phpMyAdmin</b>, select that database, go to <b>Import</b> and upload the <code>.sql</code> file above.</li>'
-        . '<li>In the project, create a file <code>data/db.config.php</code> with:<br><code>&lt;?php return [\'driver\'=&gt;\'mysql\',\'host\'=&gt;\'localhost\',\'name\'=&gt;\'YOUR_DB\',\'user\'=&gt;\'YOUR_USER\',\'pass\'=&gt;\'YOUR_PASS\'];</code></li>'
-        . '<li>Reload <code>/admin</code> &mdash; the app now reads &amp; writes your MySQL database (this page will show <b>MySQL / MariaDB</b>).</li>'
-        . '</ol>';
-    echo '<div class="mt-2 text-[11px] text-sky-700">The same encryption key is required to read saved gateway secrets, so keep <code>data/secret.key</code> (included in the Full Project ZIP).</div>';
-    echo '</div>';
-    echo '</div>';
-
 
     echo '<div class="grid grid-cols-1 lg:grid-cols-2 gap-5">';
 
@@ -3314,7 +3295,7 @@ function admin_backup_page(): void {
     echo '<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-6">';
     echo '<h2 class="font-bold text-slate-800 flex items-center gap-2 mb-1">&#11015;&#65039; Download backup</h2>';
     echo '<p class="text-xs text-slate-500 mb-4">A ZIP with your database file, its encryption key and a restore file. Extract it to work with the data directly, or upload it back here to restore (current size: <b>'.h(size_human($dbSize)).'</b>).</p>';
-    echo '<a href="/admin/backup/download" data-testid="backup-download-btn" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 text-white font-semibold shadow-lg shadow-emerald-200 hover:opacity-95">&#128190; Download backup (.zip)</a>';
+    echo '<a href="/admin/backup/download" data-testid="backup-download-btn" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 text-white font-semibold shadow-lg shadow-emerald-200 hover:opacity-95">&#128190; Backup</a>';
     echo '<p class="text-[11px] text-slate-400 mt-3">Tip: download a fresh backup after adding companies or receiving new payments.</p>';
     echo '</div>';
 

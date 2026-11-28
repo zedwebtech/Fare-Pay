@@ -26,6 +26,8 @@
 
 - 2026-11-28: "Ask FARE PAY AI" customer finder. Pill (new mascot /assets/mascots/ai.webp, rotating real example, "Try it") on the admin Dashboard and on staff home + staff Recent Transactions only. Search window (Ctrl+K, Esc) finds customers by name, email (or part), phone (any format), card ending, amount, transaction / order / invoice / receipt / refund / dispute number, link code, or a plain question (AI reads free text only, 3+ words; exact IDs never use AI; misspelled names get "Did you mean"). Result = full customer profile only (no AI summary): identity, companies/prefixes, totals, portal payments (status, source badge, IDs, docs links), PayPal direct payments, links sent, chargebacks. Admin sees all; staff only own companies + prefixes, phones masked, no address/docs/PayPal direct. lib/aisearch.php (search) + lib/aisearch_view.php (UI), POST /admin/ai-search and /staff/ai-search (CSRF). Tested iteration_5 (31/31 backend + UI; staff masking, refunds-in-direct, direct status, mobile and contrast fixed after, pytest re-run 31/31). Zips: /download/fare-pay-update-20261128-195755-09855fe4.zip and /download/fare-pay-full-with-data-20261128-1957-a4103a05.zip.
 
+- 2026-11-28: Backup page simplified: top cards replaced by one card with two plain buttons "Full Project" (/admin/backup/project) and "Database" (/admin/backup/sql); phpMyAdmin guide + descriptions removed; backup button label "Backup"; Download backup / Restore cards otherwise unchanged. Zips: /download/fare-pay-update-20261128-195958-cd9cabb5.zip and /download/fare-pay-full-with-data-20261128-2000-4888d8eb.zip.
+
 ## Notes
 - AIRTRIP TXN LLC is hidden in the uploaded dump but active in the preview (changed after import, via Show/Hide in admin).
 
