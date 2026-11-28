@@ -1,0 +1,43 @@
+{
+  "summary": "Tested Ask FARE PAY AI end to end (backend + UI, read-only). Backend: 31/31 pytest cases passed. That covers all 14 admin example queries returning the right first customer, the PayPal direct section for DEL-INV-000006, the AI reading of the free-text question, the 'Did you mean' suggestion for a misspelled name, gibberish returning no results, 'Failed payments this month', CSRF 403, unauthenticated redirect to /admin/login, staff in-scope finds, and 7 out-of-scope staff queries that correctly return 0. UI checked with Playwright: the pill and mascot (naturalWidth 320), the rotating italic hint, the pill showing only on the dashboard pages, modal open/close via the X, backdrop, Escape and Ctrl+K, focus landing in the input, all 5 example chips, the full profile card (Match badge, sends, documents, links), and dark mode. Admin txn, customer, invoice PDF and receipt PDF links all return 200. Staff pages: the pill shows on /staff and /staff/company/585/transactions and not on /customers. Staff results have no admin links, and 'Open customer page' lands on /staff/company/591/customers?email=... Mobile 390px: no horizontal overflow, modal is full screen, results scroll, close button can be reached. HTML in the query is escaped. Found 1 privacy issue, 2 logic bugs and 1 mobile layout issue.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /staff/ai-search", "issue": "Shows staff the customer's FULL phone, e.g. (470) 907-0996, and the full billing address. Everywhere else the staff panel masks phones: helpers.php mask_phone() says 'Staff never see full phone numbers' and the staff customers page shows ***-***-0996. Staff can also look a customer up by full phone number. ais_render_customer / ais_identity do not check $admin before showing phones and address.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /admin/ai-search", "issue": "'refunds last month' returns 0 customers, but the DB has 12 refunded PayPal direct payments in Oct 2026, and the modal's own help text uses this exact example. Cause: ais_direct_hits returns [] whenever a status is set without other terms (line 222), and ais_narrow is called with status=null for pp_direct, so status queries never search pp_direct. pp_direct.status values are completed/refunded/partially_refunded/disputed. Either map the status onto x.status or change the example text."},
+      {"endpoint": "ais_render_direct", "issue": "The PayPal direct badge always reads 'PayPal direct · S' because the code uses ($x['pp_status'] ?: $x['status']) and pp_status is the raw PayPal code 'S' in all 454 rows. Use $x['status'] (completed/refunded/disputed) first."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "AI search modal, mobile 390px", "issues": ["The 'Open customer page' button (ais-open-customer-0) stays in the same row as the identity column and squeezes it to about 90px. Email wraps badly ('udreamtra / veel@gmail. / com'), the address runs to 6 lines and the company chip wraps. Put the button on its own row on small screens (e.g. w-full / order-last below sm).", "The 5 example chips take about 170px of height above the results on mobile. Consider a single row that scrolls sideways."]},
+      {"screen": "AI search modal (light + dark)", "issues": ["The white 'MATCH' text on the bg-sky-500 badge has a contrast ratio of 2.77, below the 3:1 minimum for small bold text. Use bg-sky-600/700. Dark mode is otherwise fine: no white blocks and no dark-on-dark text."]},
+      {"screen": "Did you mean chips", "issues": ["Names with extra spaces in the DB show up as 'Samuel   Castro' in data-ais-example. Collapse whitespace before showing the suggestion."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/test_ai_search.py", "/app/test_reports/pytest/ai_search.xml"],
+  "action_items": [
+    "HIGH: staff results (ais_render_customer when !$admin) should mask phones with mask_phone() and hide or shorten the full address, to match the rest of the staff panel. Also decide whether staff may search by full phone number.",
+    "Make status queries ('refunds last month', 'disputed', 'paid') also search pp_direct.status for admin, or remove 'refunds last month' from the empty-state text.",
+    "ais_render_direct: show the status column instead of pp_status ('S').",
+    "Mobile: move ais-open-customer-<i> to its own row below sm so the profile column does not get squeezed.",
+    "Match badge: use a darker blue background for contrast."
+  ],
+  "critical_code_review_comments": [
+    "lib/aisearch.php ais_identity/ais_render_customer: phone, address and full card label (BIN 404561******6346) are shown the same way to staff and admin. Check this against the staff masking policy.",
+    "ais_direct_hits line 222: the condition (!$and || $t['status'] !== '') silently drops direct payments for any query that has a status.",
+    "ais_like_words: user words go straight into LIKE patterns, so % and _ are not escaped. Harmless here (names are split on non-letters), but worth knowing.",
+    "ais_search falls back to the AI (ai_generate, 15s timeout) for every query with no hits and no exact ID, including gibberish. Each no-result query costs an LLM call (about 1-1.6s). Consider skipping single short tokens.",
+    "lib/aisearch.php is 670 lines, close to the 700-line limit. Rendering could move into its own file."
+  ],
+  "updated_files": ["/app/tests/test_ai_search.py"],
+  "success_rate": {"backend": "100% (31/31 requested cases); 2 extra logic bugs found outside the brief", "frontend": "95% - every requested flow works; mobile layout and badge contrast need small fixes"},
+  "seed_data_creation": "None. Read-only testing: no data changed, Logout not clicked. The theme was switched to dark during testing and back to light.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/tests && python -m pytest test_ai_search.py -o addopts='' -q (it uses the admin/staff session cookies qaais5c1e9b7d3a2f40 / qaaisstaff8d2e4f6a1b; override with AIS_ADMIN_COOKIE / AIS_STAFF_COOKIE). After fixes: check that the staff phone shows as ***-***-0996 in ais results, that admin 'refunds last month' returns customers with PayPal direct refunds, that the direct badge reads 'Completed/Refunded', and the 390px card layout.",
+  "rca of the issue": "Staff phone leak: the ais_* render functions only take $admin to hide admin links. Masking (mask_phone) was never applied to the identity block. Refund query: pp_direct has no field matching orders.status, so ais_narrow gets $status=null and ais_direct_hits returns early when a status term exists."
+}

@@ -86,6 +86,7 @@ require_once __DIR__ . '/lib/payanim.php';
 require_once __DIR__ . '/lib/linksends.php';
 require_once __DIR__ . '/lib/niches.php';
 require_once __DIR__ . '/lib/aisearch.php';
+require_once __DIR__ . '/lib/aisearch_view.php';
 
 // Ensure schema exists on every boot (idempotent).
 db_seed_install();
