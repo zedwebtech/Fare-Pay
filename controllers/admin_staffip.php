@@ -113,3 +113,29 @@ function admin_user_ip_route(int $sid, array $seg, string $method): void {
     }
     redirect('/admin/users#user-ip-' . $sid);
 }
+
+/* Login page view for a blocked staff sign-in (wrong network): illustration, IP, attempts, admin notice. */
+function staff_ip_restricted_html(string $ip, ?array $block): string {
+    $n = (int)($block['attempts'] ?? 0);
+    $notified = !empty($block['notified']);
+    $o = '<div class="pl-pop bg-white rounded-3xl shadow-xl border-2 border-slate-900 overflow-hidden" data-testid="login-restricted">';
+    $o .= '<div class="bg-gradient-to-b from-rose-50 to-white px-6 pt-5"><img src="/assets/restricted.webp?v=' . (int)@filemtime(APP_ROOT . '/assets/restricted.webp') . '" alt="Account restricted" width="520" height="520" class="pl-bob mx-auto h-52 w-auto" data-testid="login-restricted-image"></div>';
+    $o .= '<div class="px-6 pb-6 text-center">';
+    $o .= '<h2 class="text-2xl font-extrabold text-slate-900" data-testid="login-restricted-title">Account restricted</h2>';
+    $o .= '<p class="mt-2 text-sm text-slate-600">' . ($block === null ? 'You were signed out because this network is not on your approved office list.' : 'This account can only be opened from your approved office network.') . '</p>';
+    $o .= '<div class="mt-4 inline-flex items-center gap-2 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white"><span class="h-2 w-2 rounded-full bg-rose-400"></span>Your IP <span class="font-mono" data-testid="login-restricted-ip">' . h($ip) . '</span></div>';
+    if ($notified) {
+        $o .= '<div class="mt-5 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-left" data-testid="login-restricted-notified">'
+            . '<svg class="mt-0.5 h-6 w-6 shrink-0 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 8l8.9 5.3a2 2 0 002.2 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>'
+            . '<div><p class="text-sm font-extrabold text-amber-900">Your admin has been notified</p><p class="text-xs text-amber-800">After ' . $n . ' attempts from this IP, an alert with your username, IP address, location and device was sent to the admin.</p></div></div>';
+    } elseif ($n >= STAFF_BLOCK_ALERT_AT) {
+        $o .= '<p class="mt-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700" data-testid="login-restricted-contact">' . $n . ' attempts from this IP. Please contact your admin to get access.</p>';
+    } elseif ($n > 0) {
+        $dots = '';
+        for ($i = 1; $i <= STAFF_BLOCK_ALERT_AT; $i++) $dots .= '<span class="h-2.5 w-8 rounded-full ' . ($i <= $n ? 'bg-rose-500' : 'bg-slate-200') . '"></span>';
+        $o .= '<div class="mt-5" data-testid="login-restricted-attempts"><div class="flex justify-center gap-1.5">' . $dots . '</div><p class="mt-2 text-xs text-slate-500">Attempt <b>' . $n . '</b> of ' . STAFF_BLOCK_ALERT_AT . ' &middot; on the ' . STAFF_BLOCK_ALERT_AT . 'rd your admin is notified</p></div>';
+    }
+    $o .= '<a href="/admin/login" data-testid="login-restricted-back" class="mt-6 inline-flex w-full justify-center rounded-xl bg-gradient-to-r from-brand-500 to-indigo-700 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-200 hover:opacity-95">Back to sign in</a>';
+    $o .= '<p class="mt-3 text-[11px] text-slate-400">In the office and still blocked? Ask your admin to add this IP to your account.</p>';
+    return $o . '</div></div>';
+}

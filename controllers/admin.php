@@ -370,6 +370,7 @@ function admin_login(string $method): void {
             }
             $restrictedIp = access_client_ip() ?: 'unknown';
             error_log('[farepay] staff "' . $staff['username'] . '" sign-in blocked by IP restriction from ' . $restrictedIp);
+            $block = staff_ip_block_record($staff, $restrictedIp);
         } else {
             $err = 'Invalid username or password.';
         }
@@ -380,10 +381,10 @@ function admin_login(string $method): void {
     echo '<div class="hidden md:block" aria-hidden="true" data-testid="login-mascots">'.pl_mascot('car', 'absolute -left-40 bottom-4 h-20 w-auto pl-bob pl-bob-2').pl_mascot('ticket', 'absolute -left-32 top-48 h-14 w-auto pl-bob').pl_mascot('megaphone', 'absolute -right-36 top-40 h-20 w-auto pl-bob pl-bob-3').pl_mascot('suitcase', 'absolute -right-32 bottom-6 h-16 w-auto pl-bob pl-bob-2').'</div>';
     echo '<div class="flex flex-col items-center mb-6">';
     echo auth_brand_head().'</div>';
+    if ($restrictedIp !== '') { echo staff_ip_restricted_html($restrictedIp, $block ?? null); echo '</div></div>'; layout_foot(); return; }
     echo '<div class="bg-white rounded-2xl shadow-xl border border-slate-100 p-6">';
     if (isset($_GET['reset'])) echo '<div class="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm px-3 py-2" data-testid="reset-success-banner">Your admin username &amp; password were updated. Sign in with your new details.</div>';
     if ($err) echo '<div class="mb-4 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm px-3 py-2">'.h($err).'</div>';
-    if ($restrictedIp !== '') echo '<div class="mb-4 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm px-3 py-2.5" data-testid="login-restricted"><b class="block text-rose-800">&#128274; User account restricted</b>This account can only be used from approved office IP addresses. Your IP: <span class="font-mono font-semibold" data-testid="login-restricted-ip">'.h($restrictedIp).'</span></div>';
     echo '<form method="post" action="/admin/login" class="space-y-4">'.csrf_field();
     echo '<div><label class="block text-xs font-semibold text-slate-500 mb-1">USERNAME</label>
         <input name="username" value="" placeholder="Enter username" autocomplete="username" data-testid="login-username" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none"></div>';

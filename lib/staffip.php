@@ -126,3 +126,80 @@ function staff_ip_save_from_post(int $sid): array {
     db()->prepare('UPDATE staff_users SET ip_restrict=1 WHERE id=?')->execute([$sid]);
     return $errs;
 }
+
+/* ---------- Blocked sign-ins: count them, alert the admin on the 3rd ---------- */
+const STAFF_BLOCK_ALERT_AT = 3;
+const STAFF_BLOCK_WINDOW = 86400;
+
+/* Records a blocked sign-in (right password, unapproved IP). On the 3rd one from the same IP within
+ * 24 h the admin is e-mailed (SMTP mailbox) and alerted on their devices. */
+function staff_ip_block_record(array $staff, string $ip): array {
+    $sid = (int)$staff['id'];
+    $now = gmdate('c');
+    $ua = mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 500);
+    $st = db()->prepare('SELECT * FROM login_blocks WHERE staff_id=? AND ip=? ORDER BY id DESC LIMIT 1');
+    $st->execute([$sid, $ip]);
+    $row = $st->fetch();
+    if ($row && time() - (strtotime((string)$row['last_at']) ?: 0) < STAFF_BLOCK_WINDOW) {
+        db()->prepare('UPDATE login_blocks SET attempts=attempts+1, last_at=?, user_agent=? WHERE id=?')->execute([$now, $ua, (int)$row['id']]);
+        $row['attempts'] = (int)$row['attempts'] + 1;
+        $row['last_at'] = $now;
+    } else {
+        db()->prepare('INSERT INTO login_blocks (staff_id, username, ip, attempts, first_at, last_at, user_agent) VALUES (?,?,?,1,?,?,?)')
+            ->execute([$sid, (string)$staff['username'], $ip, $now, $now, $ua]);
+        $row = ['id' => (int)db()->lastInsertId(), 'attempts' => 1, 'first_at' => $now, 'last_at' => $now, 'notified_at' => null];
+    }
+    $n = (int)$row['attempts'];
+    $notified = !empty($row['notified_at']);
+    if ($n >= STAFF_BLOCK_ALERT_AT && !$notified) {
+        $notified = staff_ip_block_alert($staff, $ip, $n, (string)$row['first_at'], $ua);
+        if ($notified) db()->prepare('UPDATE login_blocks SET notified_at=? WHERE id=?')->execute([$now, (int)$row['id']]);
+    }
+    return ['attempts' => $n, 'notified' => $notified];
+}
+
+/* E-mail (to the SMTP mailbox) + phone alert about repeated blocked sign-ins. True when either went out. */
+function staff_ip_block_alert(array $staff, string $ip, int $n, string $firstAt, string $ua): bool {
+    $sid = (int)$staff['id'];
+    $geo = ip_geolocate($ip);
+    $loc = implode(', ', array_filter([(string)($geo['city'] ?? ''), (string)($geo['regionName'] ?? ''), (string)($geo['country'] ?? '')]));
+    $isp = trim((string)($geo['isp'] ?? ($geo['org'] ?? '')));
+    $dev = parse_user_agent($ua);
+    $allowed = [];
+    foreach (staff_ip_rules($sid) as $r) if ((int)$r['enabled'] === 1) $allowed[] = $r['ip'] . (trim((string)$r['label']) !== '' ? ' (' . $r['label'] . ')' : '');
+    $when = fn(string $t) => gmdate('M j, Y H:i:s', strtotime($t) ?: time()) . ' UTC';
+    $link = base_url() . '/admin/users#user-ip-' . $sid;
+    $who = (string)$staff['username'] . (trim((string)($staff['name'] ?? '')) !== '' ? ' (' . $staff['name'] . ')' : '');
+    $rows = [
+        'Staff user' => $who,
+        'Username typed' => (string)$staff['username'],
+        'Password' => 'Correct - the account\'s real password was entered',
+        'IP address' => $ip,
+        'Location' => ($loc !== '' ? $loc : 'Unknown') . ($isp !== '' ? ' - ' . $isp : '') . (!empty($geo['proxy']) || !empty($geo['hosting']) ? ' (VPN / proxy / hosting network)' : ''),
+        'Device' => $dev['device'] . ' - ' . $dev['os'] . ' - ' . $dev['browser'],
+        'Attempts' => $n . ' blocked sign-ins from this IP since ' . $when($firstAt),
+        'Last attempt' => $when(gmdate('c')),
+        'Approved IPs' => $allowed ? implode(', ', $allowed) : '-',
+    ];
+    $tr = '';
+    foreach ($rows as $k => $v) $tr .= '<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:13px;white-space:nowrap;vertical-align:top">' . h($k) . '</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:14px;font-weight:600">' . h($v) . '</td></tr>';
+    $html = '<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;padding:28px 30px;color:#0f172a;line-height:1.55">' . brand_email_head()
+        . '<div style="display:inline-block;background:#fee2e2;color:#b91c1c;font-weight:800;font-size:12px;letter-spacing:.08em;padding:4px 10px;border-radius:999px">ACCOUNT RESTRICTED</div>'
+        . '<h2 style="font-size:22px;font-weight:800;margin:12px 0 8px">Blocked sign-in attempts by ' . h((string)$staff['username']) . '</h2>'
+        . '<p style="margin:0 0 16px;color:#334155">Someone signed in with this staff account\'s correct username and password from an IP address that is <b>not</b> on its approved list. ' . brand_name() . ' blocked all ' . $n . ' attempts.</p>'
+        . '<table style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:10px">' . $tr . '</table>'
+        . '<p style="margin:18px 0 6px;color:#334155"><b>Is it a new office IP?</b> Add it to the user\'s approved list. <b>Don\'t recognise it?</b> Change the user\'s password right away.</p>'
+        . '<p style="margin:16px 0 0"><a href="' . h($link) . '" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:10px">Open ' . h((string)$staff['username']) . ' in the admin panel</a></p>'
+        . '</div>';
+    $sent = false;
+    $to = admin_copy_email();
+    if ($to !== '') {
+        try { mailer_enqueue($to, 'Admin', 'Blocked sign-in: ' . $staff['username'] . ' from ' . $ip . ' (' . $n . ' attempts)', $html); $sent = true; mail_queue_drain_deferred(); }
+        catch (\Throwable $e) { error_log('[farepay ip-alert mail] ' . $e->getMessage()); }
+    }
+    try {
+        $p = push_send_all("\u{1F512} Blocked sign-in: " . $staff['username'], $n . ' attempts from ' . $ip . ($loc !== '' ? ' (' . $loc . ')' : '') . ' - correct password, IP not approved', '/admin/users#user-ip-' . $sid, 'ipblock-' . $sid, 'info');
+        if ((int)($p['sent'] ?? 0) > 0) $sent = true;
+    } catch (\Throwable $e) { error_log('[farepay ip-alert push] ' . $e->getMessage()); }
+    return $sent;
+}

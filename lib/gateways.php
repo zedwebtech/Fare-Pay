@@ -319,6 +319,8 @@ function paypal_create_order(int $cid, float $amount, string $currency, string $
         $data = json_decode((string)$raw, true);
         if ($status >= 200 && $status < 300 && !empty($data['id'])) return $data;
         $why = (string)($data['details'][0]['description'] ?? ($data['message'] ?? $why));
+        $issue = strtoupper((string)($data['details'][0]['issue'] ?? ''));
+        if (isset(PPST_LIVE_BAD[$issue])) { ppst_live_seen($cid, PPST_LIVE_BAD[$issue], $issue, $why); break; }
         if (!in_array($status, [400, 422], true)) break;
         error_log('[farepay pp-create] PayPal rejected the order (' . $status . ' ' . $why . ') - retrying with fewer details');
     }
@@ -357,6 +359,8 @@ function paypal_capture(int $cid, string $orderId): array {
     $txn = $capture['id'] ?? null;
     // Error replies (HTTP 4xx) carry the reason in details[].issue, e.g. INSTRUMENT_DECLINED.
     $issue = strtoupper((string)($data['details'][0]['issue'] ?? ''));
+    if (isset(PPST_LIVE_BAD[$issue])) ppst_live_seen($cid, PPST_LIVE_BAD[$issue], $issue, (string)($data['details'][0]['description'] ?? ''));
+    elseif ($status >= 200 && $status < 300 && $captureCompleted) ppst_live_seen($cid, 'ok', '', 'A customer payment was captured.');
     return [
         'ok' => ($status >= 200 && $status < 300 && $orderCompleted && $captureCompleted),
         'status' => $captureStatus !== '' ? $captureStatus : ($issue !== '' ? $issue : strtoupper((string)($data['status'] ?? 'UNKNOWN'))),

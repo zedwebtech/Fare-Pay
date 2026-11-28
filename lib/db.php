@@ -169,7 +169,7 @@ function db_sqlite_fresh_copy_guard(): void {
 
 /* Schema + seed run once per code version per database (marker file in data/), not on
  * every request: ~70 DDL/PRAGMA statements per page load added up on shared hosting. */
-const DB_SCHEMA_VERSION = 40;
+const DB_SCHEMA_VERSION = 41;
 function db_init(): void {
     if (!db_is_mysql()) {
         // SQLite: the version lives inside the database file itself, so a database copied in from a
@@ -215,6 +215,7 @@ function mysql_table_defs(): array {
         'customer_prefixes' => 'id INT AUTO_INCREMENT PRIMARY KEY, company_id INT NOT NULL, customer_email VARCHAR(190) NOT NULL, prefix_id INT, UNIQUE KEY uq_custpref (company_id, customer_email)',
         'staff_users' => 'id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(190) NOT NULL UNIQUE, password_hash TEXT NOT NULL, name VARCHAR(190), enabled INT NOT NULL DEFAULT 1, created_at VARCHAR(40) NOT NULL, ip_restrict INT NOT NULL DEFAULT 0',
         'staff_ips' => 'id INT AUTO_INCREMENT PRIMARY KEY, staff_id INT NOT NULL, ip VARCHAR(64) NOT NULL, label VARCHAR(190), enabled INT NOT NULL DEFAULT 1, created_at VARCHAR(40) NOT NULL, INDEX idx_staff_ips (staff_id)',
+        'login_blocks' => 'id INT AUTO_INCREMENT PRIMARY KEY, staff_id INT NOT NULL, username VARCHAR(190), ip VARCHAR(64) NOT NULL, attempts INT NOT NULL DEFAULT 0, first_at VARCHAR(40) NOT NULL, last_at VARCHAR(40) NOT NULL, notified_at VARCHAR(40), user_agent TEXT, INDEX idx_login_blocks (staff_id, ip)',
         'staff_companies' => 'staff_id INT NOT NULL, company_id INT NOT NULL, PRIMARY KEY (staff_id, company_id)',
         'staff_prefixes' => 'staff_id INT NOT NULL, prefix_id INT NOT NULL, PRIMARY KEY (staff_id, prefix_id)',
         'password_resets' => 'id INT AUTO_INCREMENT PRIMARY KEY, admin_id INT NOT NULL, token_hash VARCHAR(190) NOT NULL UNIQUE, expires_at BIGINT NOT NULL, used_at BIGINT, created_at BIGINT NOT NULL',
@@ -591,6 +592,18 @@ function db_create_schema_sqlite(): void {
         created_at TEXT NOT NULL
     )');
     $db->exec('CREATE INDEX IF NOT EXISTS idx_staff_ips ON staff_ips(staff_id)');
+    $db->exec('CREATE TABLE IF NOT EXISTS login_blocks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        staff_id INTEGER NOT NULL,
+        username TEXT,
+        ip TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        first_at TEXT NOT NULL,
+        last_at TEXT NOT NULL,
+        notified_at TEXT,
+        user_agent TEXT
+    )');
+    $db->exec('CREATE INDEX IF NOT EXISTS idx_login_blocks ON login_blocks(staff_id, ip)');
 
     // Admin password-reset tokens (hashed, single-use, expiring)
     $db->exec('CREATE TABLE IF NOT EXISTS password_resets (
