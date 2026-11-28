@@ -1,0 +1,7 @@
+php-cli=2:8.2+93
+php-curl=2:8.2+93
+php-gd=2:8.2+93
+php-mbstring=2:8.2+93
+php-sqlite3=2:8.2+93
+php-xml=2:8.2+93
+php-zip=2:8.2+93

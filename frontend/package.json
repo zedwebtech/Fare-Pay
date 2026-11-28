@@ -1,0 +1,7 @@
+{
+  "name": "farepay-preview",
+  "private": true,
+  "scripts": {
+    "start": "bash /app/scripts/start_preview.sh"
+  }
+}

@@ -1,0 +1,10 @@
+<?php
+// Rename to data/db.config.php to run FARE PAY on MySQL / MariaDB (cPanel).
+return [
+    'driver' => 'mysql',
+    'host'   => 'localhost',
+    'port'   => '3306',
+    'name'   => 'YOUR_DATABASE_NAME',
+    'user'   => 'YOUR_DATABASE_USER',
+    'pass'   => 'YOUR_DATABASE_PASSWORD',
+];
