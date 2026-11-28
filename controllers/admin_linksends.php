@@ -14,7 +14,7 @@ function ls_customer_url(int $cid, string $email): string {
 }
 function ls_gw_label(array $l): string { $t = link_gateway_label($l); return ls_sid() ? (string)preg_replace('/ — [^·]*· /u', ' · ', $t) : $t; }
 
-const LS_FILTERS = ['all' => 'All', 'opened' => 'Email opened', 'unopened' => 'Not opened', 'declined' => 'Declined', 'problem' => 'Bounced / failed'];
+const LS_FILTERS = ['all' => 'All', 'opened' => 'Email opened', 'unopened' => 'Not opened', 'declined' => 'Declined', 'problem' => 'Bounced / failed', 'outside' => 'Sent outside'];
 
 function ls_staff_name(int $sid): string {
     static $m = null;
@@ -33,11 +33,13 @@ function ls_paid_at(array $orders): int {
 
 function ls_in_filter(array $r, string $f): bool {
     $sk = $r['state'][0];
+    $mailed = !link_send_is_outside($r['s']) || (int)$r['s']['email_count'] > 0; // a link sent outside has no email to open
     return match ($f) {
-        'opened' => ls_opened($r['s']) || (bool)$r['orders'],
-        'unopened' => !ls_opened($r['s']) && !$r['orders'],
+        'opened' => $mailed && (ls_opened($r['s']) || (bool)$r['orders']),
+        'unopened' => $mailed && !ls_opened($r['s']) && !$r['orders'],
         'declined' => $sk === 'declined',
         'problem' => $sk === 'bounced' || $sk === 'failed',
+        'outside' => link_send_is_outside($r['s']),
         default => true,
     };
 }
@@ -46,11 +48,12 @@ function ls_in_filter(array $r, string $f): bool {
 function ls_rows(int $cid, string $q): array {
     link_send_fix_old_opens();
     link_send_fix_opens_v2();
-    $sql = 'SELECT * FROM link_sends WHERE company_id=?';
+    link_send_sync_outside($cid);
+    $sql = 'SELECT * FROM link_sends WHERE company_id=? AND COALESCE(outside,0)<2';
     $args = [$cid];
     if (ls_sid()) { $sql .= ' AND staff_id=?'; $args[] = ls_sid(); }
     if ($q !== '') { $sql .= ' AND (customer_name LIKE ? OR customer_email LIKE ? OR title LIKE ?)'; $like = '%' . $q . '%'; array_push($args, $like, $like, $like); }
-    $st = db()->prepare($sql . ' ORDER BY id DESC LIMIT 300'); $st->execute($args);
+    $st = db()->prepare($sql . ' ORDER BY created_at DESC, id DESC LIMIT 300'); $st->execute($args);
     $out = [];
     foreach ($st->fetchAll() as $s) {
         $orders = link_send_orders($s);
@@ -89,7 +92,7 @@ function admin_link_sends_page(array $company): void {
     if (!isset(LS_FILTERS[$f])) $f = 'all';
     $rows = ls_rows($cid, $q);
     // Paid sends stay here 24 hours (green "Payment completed"), then live only under Customers / All Customers.
-    $fresh = fn($r) => $r['state'][0] !== 'paid' || ls_paid_at($r['orders']) > time() - 86400;
+    $fresh = fn($r) => match ($r['state'][0]) { 'paid' => ls_paid_at($r['orders']) > time() - 86400, 'closed' => (int)strtotime((string)($r['state'][3] ?? '')) > time() - 86400, default => true };
     $paidRows = array_values(array_filter($rows, fn($r) => !$fresh($r)));
     $open = array_values(array_filter($rows, $fresh));
     $counts = [];
@@ -115,7 +118,7 @@ function admin_link_sends_page(array $company): void {
     $paidSum = 0.0; $opened = 0; $paidN = 0;
     foreach ($all as $r) {
         foreach ($r['orders'] as $o) if ((string)$o['status'] === 'paid') $paidSum += (float)$o['amount'] * ((float)($o['fx_usd'] ?? 0) > 0 ? (float)$o['fx_usd'] : (currency_is_usd((string)$o['currency']) ? 1.0 : 0.0));
-        if (ls_opened($r['s']) || $r['orders']) $opened++;
+        if (ls_in_filter($r, 'opened')) $opened++;
         if ($r['state'][0] === 'paid') $paidN++;
     }
     $stat = fn(string $k, string $label, string $val, string $tone) => '<div class="rounded-2xl bg-white border border-slate-100 shadow-sm px-4 py-3" data-testid="ls-stat-' . $k . '"><p class="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">' . $label . '</p><p class="mt-0.5 text-xl font-extrabold ' . $tone . '">' . $val . '</p></div>';
@@ -214,6 +217,7 @@ function ls_customer_history_html(array $company, array $sends): string {
 function ls_open_pill(array $s, array $orders): string {
     $uidH = h((string)$s['uid']);
     if (trim((string)($s['bounced_at'] ?? '')) !== '') return '<span class="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700" data-testid="ls-open-pill-' . $uidH . '" data-open="bounced">&#9993; Bounced</span>';
+    if (link_send_is_outside($s) && (int)$s['email_count'] === 0) return '<span class="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-700" data-testid="ls-open-pill-' . $uidH . '" data-open="outside" title="You shared this Specific link outside the panel">&#8599; Sent outside</span>';
     if (ls_opened($s) || $orders) {
         $last = (string)($s['last_open_at'] ?: ($s['last_view_at'] ?: ''));
         return '<span class="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="ls-open-pill-' . $uidH . '" data-open="yes">&#9993; Opened' . ((int)$s['open_count'] > 1 ? ' ×' . (int)$s['open_count'] : '') . ($last !== '' ? ' &middot; ' . h(date('M j, H:i', strtotime($last))) : '') . '</span>';
@@ -225,7 +229,8 @@ function ls_open_pill(array $s, array $orders): string {
 function ls_card(array $company, array $r, string $openUid): string {
     $s = $r['s']; $orders = $r['orders']; [$sk, $slabel, $scls] = $r['state'];
     $uid = (string)$s['uid']; $uidH = h($uid);
-    $url = link_send_url($s);
+    $out = link_send_is_outside($s);
+    $url = $out ? link_send_pay_url($s) : link_send_url($s);
     $amt = link_send_amount_label($s);
     $paid = array_values(array_filter($orders, fn($o) => !in_array((string)$o['status'], ['failed', 'pending'], true)));
     if ($amt === '' && $paid) $amt = money((float)$paid[0]['amount'], (string)$paid[0]['currency']);
@@ -233,9 +238,9 @@ function ls_card(array $company, array $r, string $openUid): string {
     $ini = strtoupper(implode('', array_map(fn($p) => mb_substr($p, 0, 1), array_slice(preg_split('/\s+/', $name) ?: ['?'], 0, 2))));
     $opened = ls_opened($s) || $orders;
     $bad = in_array($sk, ['declined', 'bounced', 'failed'], true);
-    $avatar = $sk === 'paid' || ($opened && !$bad) ? 'bg-emerald-500 text-white' : ($bad ? 'bg-rose-500 text-white' : 'bg-slate-200 text-slate-500');
+    $avatar = $sk === 'paid' || $sk === 'closed' || ($opened && !$bad) ? 'bg-emerald-500 text-white' : ($bad ? 'bg-rose-500 text-white' : 'bg-slate-200 text-slate-500');
     $edge = $bad && $sk !== 'declined' ? 'border-l-rose-400' : ($opened ? 'border-l-emerald-500' : 'border-l-slate-300');
-    $o = '<details class="group rounded-2xl bg-white border border-slate-100 border-l-4 ' . $edge . ' shadow-sm transition-shadow hover:shadow-md open:shadow-md' . ($openUid === $uid ? ' ring-2 ring-brand-300' : '') . '" data-uid="' . $uidH . '" data-opened="' . ($opened ? '1' : '0') . '" data-testid="ls-card-' . $uidH . '"' . ($openUid === $uid ? ' open' : '') . '>';
+    $o = '<details class="group rounded-2xl bg-white border border-slate-100 border-l-4 ' . $edge . ' shadow-sm transition-shadow hover:shadow-md open:shadow-md' . ($openUid === $uid ? ' ring-2 ring-brand-300' : '') . '" data-uid="' . $uidH . '" data-opened="' . ($opened ? '1' : '0') . '" data-outside="' . ($out ? '1' : '0') . '" data-testid="ls-card-' . $uidH . '"' . ($openUid === $uid ? ' open' : '') . '>';
     $o .= '<summary class="list-none cursor-pointer select-none rounded-2xl p-4 flex flex-wrap sm:flex-nowrap items-center gap-x-3.5 gap-y-2 ' . ($opened ? 'bg-emerald-50/40' : '') . '" data-testid="ls-card-summary-' . $uidH . '">';
     $o .= '<span class="h-10 w-10 shrink-0 rounded-2xl grid place-items-center text-sm font-extrabold ' . $avatar . '">' . h($ini !== '' ? $ini : '?') . '</span>';
     $o .= '<div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span class="font-bold text-slate-800 break-words" data-testid="ls-card-name-' . $uidH . '">' . h($name) . '</span><span class="text-xs text-slate-400 break-words" data-testid="ls-card-email-' . $uidH . '">' . h((string)$s['customer_email']) . '</span>' . ls_open_pill($s, $orders) . '</div>';
@@ -244,17 +249,18 @@ function ls_card(array $company, array $r, string $openUid): string {
     $o .= '<span class="rounded-full px-1.5 py-0.5 ' . ((string)$s['kind'] === 'specific' ? 'bg-violet-100 text-violet-700' : 'bg-sky-100 text-sky-700') . '">' . h((string)$s['kind']) . '</span>';
     if (!currency_is_usd((string)$s['currency'])) $o .= '<span class="rounded-full px-1.5 py-0.5 bg-amber-100 text-amber-800" data-testid="ls-card-currency-' . $uidH . '" title="Paid through PayPal only">' . h(strtoupper((string)$s['currency'])) . '</span>';
     if (!ls_sid() && (int)($s['staff_id'] ?? 0) > 0) $o .= '<span class="rounded-full px-1.5 py-0.5 bg-amber-100 text-amber-800" data-testid="ls-card-staff-' . $uidH . '">by ' . h(ls_staff_name((int)$s['staff_id'])) . '</span>';
-    $o .= '<span class="normal-case tracking-normal font-medium text-slate-400">' . ((int)$s['email_count'] > 0 ? 'Sent ' : 'Saved ') . h(date('M j, H:i', strtotime((string)($s['emailed_at'] ?: $s['created_at'])))) . ((int)$s['email_count'] > 1 ? ' &middot; ' . (int)$s['email_count'] . ' emails' : '') . '</span>';
+    $o .= '<span class="normal-case tracking-normal font-medium text-slate-400">' . ($out ? 'Shared outside &middot; first used ' . h(date('M j, H:i', strtotime((string)$s['created_at']))) . ((int)$s['email_count'] > 0 ? ' &middot; emailed ' . h(date('M j, H:i', strtotime((string)$s['emailed_at']))) : '') : ((int)$s['email_count'] > 0 ? 'Sent ' : 'Saved ') . h(date('M j, H:i', strtotime((string)($s['emailed_at'] ?: $s['created_at']))))) . ((int)$s['email_count'] > 1 ? ' &middot; ' . (int)$s['email_count'] . ' emails' : '') . '</span>';
     $o .= '<span class="normal-case tracking-normal font-medium text-slate-400" title="Link opens · payment attempts" data-testid="ls-card-stats-' . $uidH . '">&middot; &#128064; ' . (int)$s['view_count'] . ' &middot; &#128179; ' . count($orders) . '</span>';
     $o .= '</div></div>';
     $o .= '<div class="order-last sm:order-none w-full sm:w-auto shrink-0 flex sm:block items-center justify-between gap-2 pl-[3.375rem] sm:pl-0 sm:text-right"><p class="font-extrabold text-slate-800" data-testid="ls-card-amount-' . $uidH . '">' . ($amt !== '' ? h($amt) : '<span class="text-xs font-bold text-indigo-600">Customer enters amount' . (currency_is_usd((string)$s['currency']) ? '' : ' in ' . h(strtoupper((string)$s['currency']))) . '</span>') . '</p>';
     $o .= '<span class="sm:mt-1 inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ' . $scls . '" data-testid="ls-card-status-' . $uidH . '">' . h($slabel) . '</span></div>';
-    if ($sk !== 'paid') $o .= '<form method="post" action="' . h(ls_base((int)$company['id'])) . '/sent/' . (int)$s['id'] . '/delete" class="shrink-0" onclick="event.stopPropagation()" onsubmit="return confirm(\'Delete this sent link for ' . h(addslashes($name)) . '? The customer\\\'s link stops working and it is removed from this log.\')">' . csrf_field() . '<button type="submit" title="Delete this sent link" aria-label="Delete this sent link" class="grid h-8 w-8 place-items-center rounded-lg text-slate-300 transition-colors hover:bg-rose-50 hover:text-rose-500" data-testid="ls-delete-' . $uidH . '">&#128465;</button></form>';
+    $confirm = $out ? 'Remove ' . h(addslashes($name)) . ' from this list? The Specific link is switched off so nobody can pay it, and it goes back to Specific Payment Links (off).' : 'Delete this sent link for ' . h(addslashes($name)) . '? The customer\\\'s link stops working and it is removed from this log.';
+    if ($sk !== 'paid' && $sk !== 'closed') $o .= '<form method="post" action="' . h(ls_base((int)$company['id'])) . '/sent/' . (int)$s['id'] . '/delete" class="shrink-0" onclick="event.stopPropagation()" onsubmit="return confirm(\'' . $confirm . '\')">' . csrf_field() . '<button type="submit" title="Delete this sent link" aria-label="Delete this sent link" class="grid h-8 w-8 place-items-center rounded-lg text-slate-300 transition-colors hover:bg-rose-50 hover:text-rose-500" data-testid="ls-delete-' . $uidH . '">&#128465;</button></form>';
     $o .= '<span class="shrink-0 text-slate-300 transition-transform group-open:rotate-180">&#9662;</span>';
     $o .= '</summary>';
     $o .= '<div class="border-t border-slate-100 px-5 py-5 grid grid-cols-1 md:grid-cols-5 gap-6">';
     $o .= '<div class="md:col-span-3">' . ls_timeline_html($company, $s, $orders) . '</div>';
-    $o .= '<div class="md:col-span-2 space-y-3">' . ls_card_side($company, $s, $orders, $url) . '</div>';
+    $o .= '<div class="md:col-span-2 space-y-3">' . ls_card_side($company, $s, $orders, $url, $sk) . '</div>';
     $o .= '</div></details>';
     return $o;
 }
@@ -302,10 +308,11 @@ function ls_timeline_html(array $company, array $s, array $orders, bool $live = 
     return $o . '</ol></div>';
 }
 
-function ls_card_side(array $company, array $s, array $orders, string $url): string {
+function ls_card_side(array $company, array $s, array $orders, string $url, string $sk = ''): string {
     $cid = (int)$company['id']; $uidH = h((string)$s['uid']); $sid = (int)$s['id'];
+    $out = link_send_is_outside($s);
     $btn = 'inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors';
-    $o = '<div><p class="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400 mb-1.5">Customer\'s private link</p><div class="flex items-center gap-2"><textarea readonly rows="1" data-autosize onclick="this.select()" data-testid="ls-link-url-' . $uidH . '" class="min-w-0 flex-1 rounded-lg bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-500 outline-none resize-none overflow-hidden break-all leading-snug align-middle">' . h($url) . '</textarea><button type="button" onclick="navigator.clipboard.writeText(\'' . h($url) . '\');this.textContent=\'Copied!\'" data-testid="ls-copy-link-' . $uidH . '" class="text-xs font-bold text-brand-600 whitespace-nowrap">Copy</button></div></div>';
+    $o = '<div><p class="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400 mb-1.5">' . ($out ? 'Specific link you shared outside the panel' : 'Customer\'s private link') . '</p><div class="flex items-center gap-2"><textarea readonly rows="1" data-autosize onclick="this.select()" data-testid="ls-link-url-' . $uidH . '" class="min-w-0 flex-1 rounded-lg bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-500 outline-none resize-none overflow-hidden break-all leading-snug align-middle">' . h($url) . '</textarea><button type="button" onclick="navigator.clipboard.writeText(\'' . h($url) . '\');this.textContent=\'Copied!\'" data-testid="ls-copy-link-' . $uidH . '" class="text-xs font-bold text-brand-600 whitespace-nowrap">Copy</button></div></div>';
     $pl = db()->prepare('SELECT * FROM payment_links WHERE id=?'); $pl->execute([(int)$s['link_id']]);
     $priv = $pl->fetch() ?: [];
     if ($priv) $o .= '<div class="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2.5"><span class="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Gateway</span><span class="text-xs font-bold text-slate-700 text-right" data-testid="ls-gateway-' . $uidH . '">' . h(ls_gw_label($priv)) . '</span></div>';
@@ -319,9 +326,15 @@ function ls_card_side(array $company, array $s, array $orders, string $url): str
         $o .= '<div class="rounded-xl bg-rose-50 border border-rose-100 px-3 py-2.5" data-testid="ls-decline-' . $uidH . '"><p class="text-[10px] font-bold uppercase tracking-[0.16em] text-rose-400">' . ($later ? 'Earlier attempt declined' : 'Why it was declined') . (count($fails) > 1 ? ' · ' . count($fails) . ' declines' : '') . '</p><p class="mt-0.5 text-sm font-bold text-rose-700">' . h($d['reason'] !== '' ? $d['reason'] : 'Declined') . '</p><p class="mt-1 text-[11px] text-rose-600/80">Customer sees: ' . h($d['customer_why']) . '</p>' . (!$later ? '<p class="mt-1.5 text-[11px] font-semibold text-rose-700">' . (ls_sid() ? 'Not going through? Ask the admin to switch the gateway.' : 'Not going through? Switch the gateway in <b>Edit &amp; resend</b> below.') . '</p>' : '') . '</div>';
     }
     if (trim((string)($s['bounced_at'] ?? '')) !== '') $o .= '<div class="rounded-xl bg-rose-50 border border-rose-100 px-3 py-2.5 text-xs text-rose-700" data-testid="ls-bounce-' . $uidH . '"><b>Email bounced:</b> ' . h((string)$s['bounce_reason']) . '. ' . (ls_sid() ? 'Ask the admin to correct the address.' : 'Use <b>Edit &amp; resend</b> to correct the address.') . '</div>';
+    if ($sk === 'closed' && ($c = link_send_closed($s))) {
+        // Paid another way: this link is switched off so the customer cannot pay twice.
+        $o .= '<div class="rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-semibold text-white" data-testid="ls-closed-note-' . $uidH . '">&#10003; ' . h($c['label']) . ($c['ref'] !== '' ? ' (the same Specific link you sent the customer yourself)' : '') . '. This link was switched off so nobody can pay it twice. This card leaves the list 24 hours later.</div>';
+        if ($c['ref'] !== '' && !ls_sid()) $o .= '<a href="/admin/company/' . $cid . '/txn/' . h($c['ref']) . '" class="' . $btn . ' bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900" data-testid="ls-closed-txn-' . $uidH . '">View the payment &rarr;</a>';
+        return $o;
+    }
     if (ls_paid_at($orders) > 0) {
         // Paid: nothing left to send - the customer is under Customers; this card leaves the list 24 h after payment.
-        $o .= '<div class="rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-semibold text-white" data-testid="ls-paid-note-' . $uidH . '">&#10003; Paid. Added to Customers' . (!ls_sid() ? ' and All Customers' : '') . '. This card leaves the list 24 hours after the payment.</div>';
+        $o .= '<div class="rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-semibold text-white" data-testid="ls-paid-note-' . $uidH . '">&#10003; Paid' . ($out ? ' on the link you sent outside the panel' : '') . '. Added to Customers' . (!ls_sid() ? ' and All Customers' : '') . '. This card leaves the list 24 hours after the payment.</div>';
         $o .= '<div class="flex flex-wrap gap-2 pt-1"><a href="' . h($url) . '" target="_blank" class="' . $btn . ' bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900" data-testid="ls-open-link-' . $uidH . '">Open &#8599;</a>';
         $o .= '<a href="' . h(ls_customer_url($cid, (string)end($orders)['customer_email'])) . '" class="' . $btn . ' bg-white text-slate-600 ring-1 ring-slate-200 hover:text-slate-900" data-testid="ls-view-customer-' . $uidH . '">Customer</a></div>';
         return $o;
@@ -373,7 +386,8 @@ function ls_edit_form(array $company, array $s): string {
     $o .= '<div><label class="' . $lab . '">Customer name</label><input name="customer_name" required maxlength="190" value="' . $v('customer_name', (string)$s['customer_name']) . '" data-testid="ls-edit-name-' . $uidH . '" class="' . $in . '"></div>';
     $o .= '<div><label class="' . $lab . '">Customer email</label><input name="customer_email" type="email" required maxlength="190" value="' . $v('customer_email', (string)$s['customer_email']) . '" data-testid="ls-edit-email-' . $uidH . '" class="' . $in . '"></div>';
     $o .= ls_gateway_select($company, $s, $old, $in, $lab, $uidH);
-    $o .= '<div><label class="' . $lab . '">Payment link</label><input name="payment_link" value="' . $v('payment_link', $base ? ls_link_url($company, $base) : '') . '" placeholder="Paste a General or Specific link" data-testid="ls-edit-link-' . $uidH . '" class="' . $in . ' font-mono text-xs"><p class="mt-1 text-[11px] text-slate-400">Leave as is to keep the same link and amount.</p></div>';
+    if (link_send_is_outside($s)) $o .= '<p class="rounded-xl bg-indigo-50 px-3 py-2 text-[11px] text-indigo-700" data-testid="ls-edit-outside-note-' . $uidH . '">The customer keeps the same Specific link you sent them (same amount). Save &amp; resend emails it to them from here.</p>';
+    else $o .= '<div><label class="' . $lab . '">Payment link</label><input name="payment_link" value="' . $v('payment_link', $base ? ls_link_url($company, $base) : '') . '" placeholder="Paste a General or Specific link" data-testid="ls-edit-link-' . $uidH . '" class="' . $in . ' font-mono text-xs"><p class="mt-1 text-[11px] text-slate-400">Leave as is to keep the same link and amount.</p></div>';
     $o .= '<div class="flex flex-wrap gap-2 pt-1"><button name="mode" value="resend" class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3 py-2 text-xs font-bold text-white hover:bg-brand-600" data-testid="ls-edit-resend-' . $uidH . '">&#9993; Save &amp; resend</button><button name="mode" value="save" class="inline-flex items-center justify-center rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-600 ring-1 ring-slate-200 hover:text-slate-900" data-testid="ls-edit-save-' . $uidH . '">Save only</button></div>';
     return $o . '</form></details>';
 }
@@ -489,8 +503,15 @@ function admin_link_send_delete(array $company, int $sid): void {
     $back = ls_tab_url((int)$company['id'], 'sent');
     $s = ls_find_send($company, $sid);
     $orders = link_send_orders($s);
-    if (link_send_state($s, $orders, null)[0] === 'paid') { flash_set('error', 'This link was paid - it already lives under Customers and Recent Transactions.'); redirect($back); }
+    if (in_array(link_send_state($s, $orders, null)[0], ['paid', 'closed'], true)) { flash_set('error', 'This link was paid - it already lives under Customers and Recent Transactions.'); redirect($back); }
     db()->prepare("UPDATE mail_queue SET status='failed', last_error=? WHERE id=? AND status IN ('queued','retrying')")->execute(['Cancelled - sent link deleted', (int)$s['mail_id']]);
+    if (link_send_is_outside($s)) {
+        // The card stays hidden (so it is not added back); the Specific link is switched off and returns to its tab.
+        db()->prepare('UPDATE link_sends SET outside=2 WHERE id=?')->execute([$sid]);
+        db()->prepare("UPDATE payment_links SET active=0 WHERE id=? AND link_kind='specific'")->execute([(int)$s['link_id']]);
+        flash_set('success', 'Removed. "' . $s['title'] . '" is switched off and back under Specific Payment Links.');
+        redirect($back);
+    }
     db()->prepare('DELETE FROM link_send_events WHERE send_id=?')->execute([$sid]);
     db()->prepare('DELETE FROM link_sends WHERE id=?')->execute([$sid]);
     // Declined / pending attempts keep their transaction records, so their link is only switched off.
@@ -506,6 +527,7 @@ function admin_link_send_edit(array $company, int $sid): void {
     $s = ls_find_send($company, $sid);
     $back = ls_tab_url($cid, 'sent') . '?open=' . rawurlencode((string)$s['uid']);
     $in = ls_customer_input();
+    if (link_send_is_outside($s)) $in['payment_link'] = ''; // a link sent outside keeps its own Specific link
     $err = ls_customer_error($in);
     $base = null;
     if ($err === '' && $in['payment_link'] !== '') {

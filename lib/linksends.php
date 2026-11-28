@@ -22,8 +22,12 @@ function specific_link_expire_for_order(string $orderUid): void {
     $r = $st->fetch();
     if (!$r || !in_array((string)$r['status'], ['paid', 'partially_refunded', 'refunded', 'disputed'], true) || trim((string)$r['expired_at']) !== '') return;
     $ids = [];
-    if ((string)$r['link_kind'] === 'specific') $ids[] = (int)$r['id'];
-    elseif ((string)$r['link_kind'] === 'sent' && ($s = link_send_by_link((int)$r['id'])) && (string)$s['kind'] === 'specific') $ids = [(int)$r['id'], (int)$s['base_link_id']];
+    if ((string)$r['link_kind'] === 'specific') {
+        $ids[] = (int)$r['id'];
+        // Paid on the link itself (shared outside the panel): the private copies emailed from the panel close too.
+        $cp = db()->prepare("SELECT link_id FROM link_sends WHERE base_link_id=? AND kind='specific' AND link_id<>?"); $cp->execute([(int)$r['id'], (int)$r['id']]);
+        foreach ($cp->fetchAll(PDO::FETCH_COLUMN) as $lid) $ids[] = (int)$lid;
+    } elseif ((string)$r['link_kind'] === 'sent' && ($s = link_send_by_link((int)$r['id'])) && (string)$s['kind'] === 'specific') $ids = [(int)$r['id'], (int)$s['base_link_id']];
     $up = db()->prepare("UPDATE payment_links SET active=0, expired_at=?, paid_order_uid=? WHERE id=? AND COALESCE(expired_at,'')=''");
     foreach ($ids as $id) $up->execute([gmdate('c'), $orderUid, $id]);
 }
@@ -61,8 +65,9 @@ function specific_link_expire_for_direct(int $cid, array $p): array {
 }
 /* Safety net (background job): payments that reached "paid" by a path without the hook. */
 function specific_links_expire_sweep(): int {
+    $out = link_send_sync_outside();
     $since = (string)global_get('specific_expiry_since', '');
-    if ($since === '') { global_set('specific_expiry_since', gmdate('c')); return 0; }
+    if ($since === '') { global_set('specific_expiry_since', gmdate('c')); return $out; }
     $st = db()->prepare("SELECT o.uid FROM orders o JOIN payment_links l ON l.id=o.link_id WHERE o.status='paid' AND o.created_at>=? AND COALESCE(l.expired_at,'')='' AND l.link_kind IN ('specific','sent')");
     $st->execute([$since]);
     $n = 0;
@@ -71,7 +76,7 @@ function specific_links_expire_sweep(): int {
     $d = db()->prepare("SELECT * FROM pp_direct WHERE pp_status='S' AND hidden=0 AND COALESCE(paid_at,'')>? AND company_id IN (SELECT company_id FROM payment_links WHERE link_kind='specific' AND COALESCE(expired_at,'')='')");
     $d->execute([gmdate('c', time() - 60 * 86400)]);
     foreach ($d->fetchAll() as $p) { try { $n += count(specific_link_expire_for_direct((int)$p['company_id'], $p)); } catch (\Throwable $e) {} }
-    return $n;
+    return $n + $out;
 }
 
 /* The send behind an order paid / tried through a customer's private link (null for normal links). */
@@ -81,9 +86,54 @@ function link_send_for_order(array $o): ?array {
     $lid = (int)($o['link_id'] ?? 0);
     return $lid > 0 && isset($sentIds[$lid]) ? link_send_by_link($lid) : null;
 }
-/* WHERE fragment: a send nobody has paid yet (paid ones move to Customers / Recent Transactions). */
+/* WHERE fragment: a send nobody has paid yet (paid ones move to Customers / Recent Transactions).
+ * A link that expired was paid another way (link sent outside the panel / straight in PayPal); removed cards don't count. */
 function sql_send_unpaid(string $s = 's'): string {
-    return "NOT EXISTS (SELECT 1 FROM orders po WHERE po.link_id=$s.link_id AND po.status IN ('paid','partially_refunded','refunded','disputed'))";
+    return "NOT EXISTS (SELECT 1 FROM orders po WHERE po.link_id=$s.link_id AND po.status IN ('paid','partially_refunded','refunded','disputed'))"
+        . " AND NOT EXISTS (SELECT 1 FROM payment_links xl WHERE xl.id=$s.link_id AND COALESCE(xl.expired_at,'')<>'') AND COALESCE($s.outside,0)<2";
+}
+/* A Specific link you shared outside the panel (copied into your own email / chat / text). */
+function link_send_is_outside(array $s): bool { return (int)($s['outside'] ?? 0) === 1; }
+
+/* The customer's first payment attempt on a Specific link shared outside the panel moves it to "Links Sent to
+ * Customers", marked "Sent outside", with the name and email typed at checkout. A Specific link paid on its own
+ * address also closes the private copies emailed from the panel, so nobody can pay it twice. */
+function link_send_sync_outside(int $cid = 0): int {
+    $w = $cid > 0 ? ' AND l.company_id=' . $cid : '';
+    $n = 0;
+    $paidSt = ['paid', 'partially_refunded', 'refunded', 'disputed'];
+    foreach (db()->query("SELECT l.* FROM payment_links l WHERE l.link_kind='specific'$w AND EXISTS (SELECT 1 FROM orders o WHERE o.link_id=l.id) AND NOT EXISTS (SELECT 1 FROM link_sends s WHERE s.link_id=l.id)")->fetchAll() as $l) {
+        $st = db()->prepare('SELECT * FROM orders WHERE link_id=? ORDER BY created_at, id'); $st->execute([(int)$l['id']]);
+        $orders = $st->fetchAll();
+        if (!$orders) continue;
+        $paid = array_values(array_filter($orders, fn($o) => in_array((string)$o['status'], $paidSt, true)));
+        $who = $paid ? $paid[0] : end($orders);
+        $first = (string)$orders[0]['created_at'];
+        db()->prepare('INSERT INTO link_sends (uid, company_id, base_link_id, link_id, kind, customer_name, customer_email, title, description, amount, open_amount, currency, via, mail_id, email_count, open_count, view_count, created_at, staff_id, outside) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,0,0,0,0,?,?,1)')
+            ->execute([rand_token(8), (int)$l['company_id'], (int)$l['id'], (int)$l['id'], 'specific', trim((string)preg_replace('/\s+/u', ' ', (string)$who['customer_name'])), strtolower(trim((string)$who['customer_email'])), (string)$l['title'], trim((string)($l['description'] ?? '')), round((float)$l['amount'], 2), strtoupper((string)$l['currency']), 'outside', $first, (int)($l['staff_id'] ?? 0) ?: null]);
+        $sid = (int)db()->lastInsertId();
+        // Two page loads at the same moment: keep only the first card.
+        $dup = db()->prepare('SELECT MIN(id) FROM link_sends WHERE link_id=?'); $dup->execute([(int)$l['id']]);
+        if ((int)$dup->fetchColumn() !== $sid) { db()->prepare('DELETE FROM link_sends WHERE id=?')->execute([$sid]); continue; }
+        db()->prepare('INSERT INTO link_send_events (send_id, type, at, note, ref) VALUES (?,?,?,?,?)')->execute([$sid, 'outside', $first, 'You shared this Specific link outside the panel (your own email, chat or text). It showed up here when the customer opened it and tried to pay.', '']);
+        $n++;
+    }
+    $q = db()->query("SELECT c.id, b.expired_at, b.paid_order_uid FROM link_sends s JOIN payment_links c ON c.id=s.link_id JOIN payment_links b ON b.id=s.base_link_id JOIN orders o ON o.uid=b.paid_order_uid AND o.link_id=b.id WHERE s.kind='specific' AND c.link_kind='sent' AND COALESCE(c.expired_at,'')=''" . ($cid > 0 ? ' AND s.company_id=' . $cid : ''));
+    $up = db()->prepare("UPDATE payment_links SET active=0, expired_at=?, paid_order_uid=? WHERE id=? AND COALESCE(expired_at,'')=''");
+    foreach ($q->fetchAll() as $r) { $up->execute([(string)$r['expired_at'], (string)$r['paid_order_uid'], (int)$r['id']]); $n++; }
+    return $n;
+}
+/* A send whose link was paid another way: on the Specific link sent outside the panel, or straight in PayPal. */
+function link_send_closed(array $s): ?array {
+    if ((string)$s['kind'] !== 'specific') return null;
+    $st = db()->prepare('SELECT expired_at, paid_order_uid FROM payment_links WHERE id=?'); $st->execute([(int)$s['link_id']]);
+    $l = $st->fetch();
+    $ref = (string)($l['paid_order_uid'] ?? '');
+    if (!$l || trim((string)$l['expired_at']) === '' || $ref === '') return null;
+    $own = db()->prepare('SELECT 1 FROM orders WHERE uid=? AND link_id=?'); $own->execute([$ref, (int)$s['link_id']]);
+    if ($own->fetchColumn()) return null; // paid through this link itself
+    $ppd = str_starts_with($ref, 'ppd:');
+    return ['at' => (string)$l['expired_at'], 'ref' => $ppd ? '' : $ref, 'label' => $ppd ? 'Paid in PayPal directly' : 'Paid on the link sent outside'];
 }
 /* Short link the team copies and shares (/go/{uid} -> the customer's checkout). */
 function link_send_url(array $s): string { return rtrim(base_url(), '/') . '/go/' . $s['uid']; }
@@ -484,14 +534,21 @@ function link_send_mail_row(int $mid): ?array {
     return $st->fetch() ?: ['id' => $mid, 'status' => 'sent', 'last_error' => '', 'sent_at' => '', 'attempts' => 1];
 }
 
-/* Overall status of a send: [key, label, css]. */
+/* Overall status of a send: [key, label, css] ("Sent outside · ..." for a Specific link shared outside the panel). */
 function link_send_state(array $s, array $orders, ?array $mail): array {
+    $st = link_send_state_raw($s, $orders, $mail);
+    if (link_send_is_outside($s)) $st[1] = 'Sent outside · ' . $st[1];
+    return $st;
+}
+function link_send_state_raw(array $s, array $orders, ?array $mail): array {
     $paid = array_values(array_filter($orders, fn($o) => in_array((string)$o['status'], ['paid', 'partially_refunded', 'refunded', 'disputed'], true)));
     if ($paid) {
         $o = end($paid); $st = (string)$o['status'];
         if ($st === 'paid') return ['paid', 'Paid', 'bg-emerald-600 text-white ring-emerald-600'];
         return ['paid', $st === 'disputed' ? 'Paid · chargeback' : 'Paid · refunded', 'bg-emerald-50 text-emerald-700 ring-emerald-200'];
     }
+    // 4th item: when it was closed (the card leaves the list 24 hours later).
+    if ($c = link_send_closed($s)) return ['closed', $c['label'], 'bg-emerald-50 text-emerald-700 ring-emerald-200', $c['at']];
     $last = $orders ? end($orders) : null;
     if ($last && (string)$last['status'] === 'failed') return ['declined', 'Declined' . (count($orders) > 1 ? ' · ' . count($orders) . ' tries' : ''), 'bg-rose-100 text-rose-700 ring-rose-200'];
     if ($last) return ['pending', 'Payment pending', 'bg-amber-100 text-amber-800 ring-amber-200'];
@@ -522,7 +579,8 @@ function link_send_timeline(array $s, array $orders): array {
     }
     foreach ($other as $e) {
         $type = (string)$e['type'];
-        if ($type === 'created') $t[] = [$e['at'], '&#128279;', 'Payment link created', ($emails && str_contains((string)$e['note'], 'no email') ? 'Payment link created (saved first, emailed later)' : (string)$e['note']) . ((int)($s['staff_id'] ?? 0) > 0 ? ' · by ' . ls_staff_username((int)$s['staff_id']) : ' · by admin'), 'done'];
+        if ($type === 'outside') $t[] = [$e['at'], '&#8599;', 'Link sent outside the panel', (string)$e['note'] . ((int)($s['staff_id'] ?? 0) > 0 ? ' · link of ' . ls_staff_username((int)$s['staff_id']) : ''), 'done'];
+        elseif ($type === 'created') $t[] = [$e['at'], '&#128279;', 'Payment link created', ($emails && str_contains((string)$e['note'], 'no email') ? 'Payment link created (saved first, emailed later)' : (string)$e['note']) . ((int)($s['staff_id'] ?? 0) > 0 ? ' · by ' . ls_staff_username((int)$s['staff_id']) : ' · by admin'), 'done'];
         elseif ($type === 'bounced') $t[] = [$e['at'], '&#8617;', 'Email bounced back', (string)$e['note'], 'bad'];
         elseif ($type === 'edited') $t[] = [$e['at'], '&#9998;', 'Details edited', (string)$e['note'], 'done'];
     }
@@ -598,6 +656,8 @@ function link_send_timeline(array $s, array $orders): array {
         $pc = order_prefix_code($paidRow);
         $st = (string)$paidRow['status'];
         $t[] = [(string)(($paidRow['paid_at'] ?? '') ?: $paidRow['created_at']), '&#127881;', 'Payment completed', money((float)$paidRow['amount'], (string)$paidRow['currency']) . ' paid · added to All Customers' . ($pc !== '' ? ' under prefix ' . $pc : '') . ($st !== 'paid' ? ' · now ' . status_label($st) : ''), 'paid', (string)$paidRow['uid']];
+    } elseif ($c = link_send_closed($s)) {
+        $t[] = [$c['at'], '&#127881;', $c['label'], 'This Specific link was paid ' . ($c['ref'] !== '' ? 'on the link you sent the customer outside the panel' : 'straight in PayPal (invoice / send money)') . ', so this link was switched off - nobody can pay it twice.', 'paid', $c['ref']];
     } else {
         $t[] = ['', '&#127881;', 'Payment completed', $orders ? 'Not paid yet' : 'Waiting for the customer to pay', 'todo'];
     }

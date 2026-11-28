@@ -2160,12 +2160,13 @@ function link_tab_url(int $cid, string $kind): string {
 /* General / Specific / Sent-to-customers sub-tabs of Payment Links. */
 function admin_link_subtabs(int $cid, string $active): void {
     $kc = ['general' => 0, 'specific' => 0, 'sent' => 0];
-    foreach (db()->query("SELECT COALESCE(link_kind,'general') k, COUNT(*) n FROM payment_links WHERE company_id=$cid AND COALESCE(expired_at,'')='' GROUP BY 1")->fetchAll() as $r) {
+    link_send_sync_outside($cid);
+    foreach (db()->query("SELECT COALESCE(link_kind,'general') k, COUNT(*) n FROM payment_links WHERE company_id=$cid AND COALESCE(expired_at,'')='' AND NOT EXISTS (SELECT 1 FROM link_sends xs WHERE xs.link_id=payment_links.id AND xs.outside=1) GROUP BY 1")->fetchAll() as $r) {
         if ($r['k'] !== 'sent') $kc[$r['k'] === 'specific' ? 'specific' : 'general'] += (int)$r['n'];
     }
     $kc['sent'] = (int)db()->query("SELECT COUNT(*) FROM link_sends s WHERE s.company_id=$cid AND ".sql_send_unpaid('s'))->fetchColumn();
     $tabs = ['general' => 'General Payment Links', 'specific' => 'Specific Payment Links', 'sent' => '&#9993; Links Sent to Customers'];
-    $hint = ['general' => 'The customer enters the amount on the checkout page.', 'specific' => 'Fixed-price links - the customer pays exactly the amount you set.', 'sent' => 'Email a link to one customer and follow opens, retries, declines and payment.'];
+    $hint = ['general' => 'The customer enters the amount on the checkout page.', 'specific' => 'Fixed-price links - the customer pays exactly the amount you set.', 'sent' => 'Email a link to one customer and follow opens, retries, declines and payment. Specific links you send yourself (outside the panel) show up here as <b>Sent outside</b> once the customer tries to pay.'];
     echo '<div class="flex flex-wrap items-center gap-2 mb-5" data-testid="link-kind-tabs">';
     foreach ($tabs as $k => $label) {
         $cls = $k === $active ? 'bg-slate-900 text-white shadow-sm' : 'bg-white text-slate-500 ring-1 ring-slate-200 hover:text-slate-800';
@@ -2173,13 +2174,15 @@ function admin_link_subtabs(int $cid, string $active): void {
     }
     if ($active === 'specific') {
         $exp = (int)db()->query("SELECT COUNT(*) FROM payment_links WHERE company_id=$cid AND link_kind='specific' AND COALESCE(expired_at,'')<>''")->fetchColumn();
-        $hint['specific'] = 'One-time fixed-price links - once paid, a link expires and is removed from here.'.($exp > 0 ? ' <span class="font-semibold text-emerald-600" data-testid="specific-expired-count">'.$exp.' paid &amp; expired</span> <a href="/admin/company/'.$cid.'/customers" class="underline">(see Customers)</a>' : '');
+        $outN = (int)db()->query("SELECT COUNT(*) FROM link_sends s WHERE s.company_id=$cid AND s.outside=1 AND ".sql_send_unpaid('s'))->fetchColumn();
+        $hint['specific'] = 'One-time fixed-price links - once paid, a link expires and is removed from here.'.($exp > 0 ? ' <span class="font-semibold text-emerald-600" data-testid="specific-expired-count">'.$exp.' paid &amp; expired</span> <a href="/admin/company/'.$cid.'/customers" class="underline">(see Customers)</a>' : '')
+            .($outN > 0 ? ' <a href="'.h(link_tab_url($cid, 'sent')).'?f=outside" class="font-semibold text-indigo-600 underline" data-testid="specific-outside-count">'.$outN.' sent outside &amp; tried by the customer - now under Links Sent to Customers</a>' : '');
     }
     echo '<span class="text-xs text-slate-400 ml-1" data-testid="link-kind-hint">'.$hint[$active].'</span>';
     echo '</div>';
 }
 function link_tab_url_for(int $cid, int $lid): string {
-    $st = db()->prepare("SELECT COALESCE(link_kind,'general') FROM payment_links WHERE id=? AND company_id=?");
+    $st = db()->prepare("SELECT CASE WHEN EXISTS (SELECT 1 FROM link_sends xs WHERE xs.link_id=payment_links.id AND xs.outside=1) THEN 'sent' ELSE COALESCE(link_kind,'general') END FROM payment_links WHERE id=? AND company_id=?");
     $st->execute([$lid, $cid]);
     return link_tab_url($cid, (string)($st->fetchColumn() ?: 'general'));
 }
@@ -2188,8 +2191,8 @@ function admin_links_page(array $company, string $kind = 'general'): void {
     $cid = (int)$company['id'];
     $spec = $kind === 'specific';
     $ppOk = paypal_configured($cid);
-    // Paid Specific links have expired and are no longer listed.
-    $lst = db()->prepare("SELECT * FROM payment_links WHERE company_id=? AND COALESCE(link_kind,'general')=? AND COALESCE(expired_at,'')='' ORDER BY created_at DESC");
+    // Paid Specific links have expired and are no longer listed; ones sent outside and tried by the customer live under Links Sent to Customers.
+    $lst = db()->prepare("SELECT * FROM payment_links WHERE company_id=? AND COALESCE(link_kind,'general')=? AND COALESCE(expired_at,'')='' AND NOT EXISTS (SELECT 1 FROM link_sends xs WHERE xs.link_id=payment_links.id AND xs.outside=1) ORDER BY created_at DESC");
     $lst->execute([$cid, $kind]);
     $links = $lst->fetchAll();
     $tabUrl = link_tab_url($cid, $kind);
@@ -5709,7 +5712,7 @@ function admin_customer_detail(array $company, string $email): void {
         }
     }
     echo '</tbody></table></div></div>';
-    $ls = db()->prepare('SELECT * FROM link_sends WHERE company_id=? AND (LOWER(customer_email)=LOWER(?) OR link_id IN (SELECT link_id FROM orders WHERE company_id=? AND customer_email=?)) ORDER BY id DESC');
+    $ls = db()->prepare('SELECT * FROM link_sends WHERE company_id=? AND COALESCE(outside,0)<2 AND (LOWER(customer_email)=LOWER(?) OR link_id IN (SELECT link_id FROM orders WHERE company_id=? AND customer_email=?)) ORDER BY id DESC');
     $ls->execute([$cid, $email, $cid, $email]);
     echo ls_customer_history_html($company, $ls->fetchAll());
     echo '</div></div></main>'; layout_foot();

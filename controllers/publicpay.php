@@ -58,7 +58,7 @@ function public_route(array $seg, string $method): void {
     switch ($action) {
         case '':
             // Customer's private link: the page reports "a real person is here" on their first touch / scroll / key.
-            if ((string)($link['link_kind'] ?? '') === 'sent' && $method === 'GET' && ($ls = link_send_by_link((int)$link['id']))) $GLOBALS['pl_foot_extra'] = link_send_beacon_js($ls);
+            if (in_array((string)($link['link_kind'] ?? ''), ['sent', 'specific'], true) && $method === 'GET' && ($ls = link_send_by_link((int)$link['id'])) && ((string)$link['link_kind'] === 'sent' || link_send_is_outside($ls))) $GLOBALS['pl_foot_extra'] = link_send_beacon_js($ls);
             public_checkout($company, $link, checkout_retry_prefill($link, (string)($_GET['retry'] ?? '')) + link_send_prefill($link)); return;
         case 'charge':  if ($method==='POST') { public_charge($company, $link); return; } break;
         case 'stripe':

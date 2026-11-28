@@ -213,7 +213,8 @@ function staff_company_shell(array $staff, array $company, string $title, string
 
 function staff_link_subtabs(int $sid, int $cid, string $active): void {
     $kc = ['general' => 0, 'specific' => 0, 'sent' => 0];
-    $st = db()->prepare("SELECT COALESCE(link_kind,'general') k, COUNT(*) n FROM payment_links WHERE company_id=? AND staff_id=? AND COALESCE(expired_at,'')='' GROUP BY 1");
+    link_send_sync_outside($cid);
+    $st = db()->prepare("SELECT COALESCE(link_kind,'general') k, COUNT(*) n FROM payment_links WHERE company_id=? AND staff_id=? AND COALESCE(expired_at,'')='' AND NOT EXISTS (SELECT 1 FROM link_sends xs WHERE xs.link_id=payment_links.id AND xs.outside=1) GROUP BY 1");
     $st->execute([$cid, $sid]);
     foreach ($st->fetchAll() as $r) if ($r['k'] !== 'sent') $kc[$r['k'] === 'specific' ? 'specific' : 'general'] += (int)$r['n'];
     $st = db()->prepare('SELECT COUNT(*) FROM link_sends s WHERE s.company_id=? AND s.staff_id=? AND ' . sql_send_unpaid('s')); $st->execute([$cid, $sid]);
@@ -242,7 +243,7 @@ function staff_links_page(array $staff, array $company, string $kind = 'general'
     $niche = company_niche($company);
     $pm = prefix_code_map();
     $myCode = $pm[staff_primary_prefix_id($sid)] ?? '';
-    $st = db()->prepare("SELECT * FROM payment_links WHERE company_id=? AND staff_id=? AND COALESCE(link_kind,'general')=? AND COALESCE(expired_at,'')='' ORDER BY created_at DESC");
+    $st = db()->prepare("SELECT * FROM payment_links WHERE company_id=? AND staff_id=? AND COALESCE(link_kind,'general')=? AND COALESCE(expired_at,'')='' AND NOT EXISTS (SELECT 1 FROM link_sends xs WHERE xs.link_id=payment_links.id AND xs.outside=1) ORDER BY created_at DESC");
     $st->execute([$cid, $sid, $kind]);
     $links = $st->fetchAll();
     $gws = staff_gateway_options($cid);
