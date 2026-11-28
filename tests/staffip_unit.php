@@ -9,6 +9,8 @@ t('norm v4', staff_ip_normalize(' 203.0.113.25 '), '203.0.113.25');
 t('norm bad', staff_ip_normalize('300.1.1.1'), null);
 t('norm hello', staff_ip_normalize('hello'), null);
 t('norm cidr', staff_ip_normalize('203.0.113.0/29'), '203.0.113.0/29');
+t('norm cidr host bits', staff_ip_normalize('203.0.113.5/29'), '203.0.113.0/29');
+t('norm v6 cidr', staff_ip_normalize('2001:db8::5/64'), '2001:db8::/64');
 t('norm /32', staff_ip_normalize('203.0.113.5/32'), '203.0.113.5');
 t('norm /0', staff_ip_normalize('1.2.3.4/0'), null);
 t('norm /33', staff_ip_normalize('1.2.3.4/33'), null);

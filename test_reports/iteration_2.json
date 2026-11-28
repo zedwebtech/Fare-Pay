@@ -1,0 +1,36 @@
+{
+  "summary": "Tested the new 'Account restricted' screen, the 3-attempt admin alert and the PayPal live status check on the preview (PHP + SQLite). Everything requested works. Restricted screen: created qa_ip_r1 (id 40) and qa_ip_r2 (id 41) through the UI with personal links unticked and the restriction set to 203.0.113.25 only. When qa_ip_r1 signs in, the form is replaced by data-testid=login-restricted. Its image /assets/restricted.webp?v=1795891004 returns HTTP 200 image/webp (520px, corners and edges fully transparent, alpha=127). The card shows the title 'Account restricted', the IP chip 34.170.12.145 and 'Attempt 1 of 3' (1 bar filled), then 'Attempt 2 of 3' (2 bars). Attempt 3 shows 'Your admin has been notified' with no bar; attempt 4 still shows the notified box ('After 4 attempts'). 'Back to sign in' returns to the normal form. A wrong password shows 'Invalid username or password.' and was not counted (login_blocks attempts=4 after 4 correct-password tries). Exactly ONE alert e-mail was queued: mail_queue id 4830 to techvisio247@gmail.com, 'Blocked sign-in: qa_ip_r1 from 34.170.12.145 (3 attempts)'. notified_at was set. The body has the user, username, IP, location/ISP, device, attempts and approved IPs, plus 'Password: Correct - the account's real password was entered'; it does NOT contain Test@12345. Live-session kick: qa_ip_r2 signed in after Use my IP + Add IP, the admin turned that IP OFF while 203.0.113.25 stayed ON, and reloading /staff redirected to /admin/login with the card and 'You were signed out because this network is not on your approved office list.' (no attempts block, no notified box). PayPal: company 583 shows Normal, the source line 'Checked directly with PayPal every 3 hours and from PayPal's e-mails...' and the live line '✓ Can take payments - PayPal accepted a test order (checked N min ago)'. 590 shows 'PayPal under review' with an orange card, '⛔ Restricted - PayPal refused a payment: The merchant account is restricted. (since Nov 28)' and 'Why: PayPal refused a payment - the account is restricted.'. 586 has no live line; its source line asks for the API keys. The dashboard strip shows dash-ppst-586 and dash-ppst-590 (both review). Pressed Check now ONCE on 583 only: flash 'Checked - PayPal: can take payments, inbox: 2 PayPal e-mail(s) read. Status: Normal.' and the live line now says 'checked 1 min ago'. I did not change the manual pick on any company. Regression: pytest test_staff_ip_restriction.py 13/13 passed (updated for the new card). staffip_unit.php 24/24 passed (2 CIDR network-address checks added).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /admin/users/{id}/delete", "issue": "Deleting a staff user removes their staff_ips but leaves their login_blocks rows behind (orphans). I deleted only my own rows (ids 2-5)."},
+      {"endpoint": "mail_queue (alert)", "issue": "Observation only: alert mail id 4830 was still status=queued with attempts=0 about 2 minutes after it was queued. mail_queue_drain_deferred() is throttled (20s) and only runs if something is due, so the send happens on a later request or job. It is not lost, but the screen says 'has been notified' before the e-mail has actually gone out."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Company page PayPal status card (583, 586)", "issues": ["A double period appears after the reason, e.g. 'Why: ...the account has been restored..'. The reason (from the AI) already ends with '.' and ppst_card_html adds another. Fix with rtrim($s['reason'], '.')."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/test_staff_ip_restriction.py", "/app/tests/staffip_unit.php", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Optional: delete the user's login_blocks rows when a staff user is deleted (admin.php near line 6310, next to the staff_ips delete).",
+    "Optional: rtrim the trailing '.' from the ppst reason before adding '.' in ppst_card_html.",
+    "Optional: the notified text could say 'an alert is being sent' instead, or the alert could be drained right away, because the mail sits in the queue for a while."
+  ],
+  "critical_code_review_comments": [
+    "staff_ip_block_record: the 24h window is measured from last_at, so a user who keeps trying at least once a day stays on the same row and the admin is alerted only once, ever, for that user+IP. That may be intended (no spam), but a long-running attempt is never re-alerted.",
+    "staff_ip_block_record: if both the e-mail and the push fail (no SMTP mailbox and no devices), notified stays false and every later attempt retries the alert. This is fine, but each retry does a geolocation lookup on the login request.",
+    "The restricted screen still only appears after a correct password, and /admin/login has no rate limit. The attempts counter only counts correct-password tries from unapproved IPs, so password guessing remains unthrottled (same as noted in iteration 1).",
+    "ppst_live_apply: when PayPal accepts again after a refusal, ai is cleared even if the e-mails had said 'limited' (permanent). That is arguably right, since PayPal is accepting, but it overrides an e-mail verdict without a manual check.",
+    "The regression suite used to reach 3 blocked attempts for qa_ip_a (blocked + forged headers + re-enable), which would now send a REAL alert e-mail on every run. I changed it to use a separate qa_ip_c for the forged-header test, so no user+IP reaches 3."
+  ],
+  "updated_files": ["/app/tests/test_staff_ip_restriction.py", "/app/tests/staffip_unit.php"],
+  "success_rate": {"backend": "100% (13/13 pytest + 24/24 unit + DB checks)", "frontend": "100%"},
+  "seed_data_creation": "Created qa_ip_r1 (id 40) and qa_ip_r2 (id 41) via the UI, plus qa_ip_a/b/c (ids 37-39) via the pytest run. All were deleted (prefixes QAIPR1/QAIPR2 etc. stay archived, as in iteration 1). I deleted my login_blocks rows by id (2-5). The ONE real alert e-mail (mail_queue 4830) was intentionally left queued. One real $1 unapproved PayPal order was created by Check now on company 583. No owner data was modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: APP_URL=<preview> FAREPAY_ADMIN_SESS=<cookie> pytest /app/tests/test_staff_ip_restriction.py -p no:xdist -v (13 tests; it keeps every user+IP below 3 blocked attempts so no real alert is sent). php /app/tests/staffip_unit.php. The DB is /app/data/paylink.sqlite (use php PDO). The browser IP is 34.170.12.145. Do not press ppst Check now on companies other than 583, and avoid repeating the 3-attempt alert flow."
+}

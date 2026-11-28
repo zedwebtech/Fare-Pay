@@ -15,9 +15,12 @@
 - 2026-11-28: Lasting public zip link; preview running; owner's .sql dump imported (dashboard verified); full-project zip with data at /download/fare-pay-full-with-data-20261128-1018-07d8ca25.zip (built before IP feature).
 - 2026-11-28: Staff IP restriction (create form + per-user panel, per-IP on/off, delete, master switch, "Use my current IP", IP LOCKED badge, live-session sign-out, forged-header protection). Tested: 13/13 HTTP + 22/22 unit + UI flows.
 
+- 2026-11-28: New "Account restricted" login screen (illustration /assets/restricted.webp, IP chip, attempt 1-3 bars); 3rd blocked attempt (correct password, unapproved IP, same IP within 24 h) e-mails the SMTP mailbox (admin_copy_email) + phone push with user, IP, location, device, attempts, approved IPs and "Password: correct" (never the password). Table login_blocks, schema v41.
+- 2026-11-28: PayPal live status check (lib/ppstatus.php): every 3 h a $1 unapproved order per company (never charged); PAYEE_ACCOUNT_RESTRICTED etc. -> under review / locked-closed -> permanently limited; accepted again after a refusal -> restored automatically. Real checkout create/capture results feed it too. E-mails still classified by AI. Card shows "PayPal live check" line + "Check now". First real run: TRIPNRENTALS LLC restricted; others OK; NEXTAIR has no API keys. Tested iteration_2: all passed.
+
 ## Notes
 - AIRTRIP TXN LLC is hidden in the uploaded dump but active in the preview (changed after import, via Show/Hide in admin).
 
 ## Backlog
-- P1: New update zip (code only) so the domain gets the IP restriction without touching live data.
+- P1: New update zip (code only) so farepaylink.com gets IP restriction, restricted screen + alerts and the PayPal live check without touching live data.
 - P2: Login throttling for /admin/login; overlap warning for IP ranges; IP restriction for the admin account.

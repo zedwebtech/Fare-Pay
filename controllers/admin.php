@@ -6308,6 +6308,7 @@ function admin_user_delete(int $sid): void {
     $db->prepare('DELETE FROM staff_companies WHERE staff_id=?')->execute([$sid]);
     $db->prepare('DELETE FROM staff_prefixes WHERE staff_id=?')->execute([$sid]);
     $db->prepare('DELETE FROM staff_ips WHERE staff_id=?')->execute([$sid]);
+    $db->prepare('DELETE FROM login_blocks WHERE staff_id=?')->execute([$sid]);
     // Their links stay (sales history), but no longer belong to anyone.
     $db->prepare('UPDATE payment_links SET staff_id=NULL WHERE staff_id=?')->execute([$sid]);
     $db->prepare('DELETE FROM staff_users WHERE id=?')->execute([$sid]);

@@ -134,28 +134,39 @@ def test_duplicate_and_cidr():
 def test_wrong_password_normal_error():
     _, r = staff_login("qa_ip_a", "wrongpass")
     assert r.status_code == 200 and "Invalid username or password." in r.text and "login-restricted" not in r.text
+    assert 'data-testid="login-username"' in r.text
 
 
 def test_restricted_login_blocked():
     _, r = staff_login("qa_ip_a")
     assert not logged_in(r)
-    assert "User account restricted" in r.text and 'data-testid="login-restricted-ip">%s<' % STATE["myip"] in r.text
+    assert 'data-testid="login-restricted"' in r.text and "Account restricted" in r.text
+    assert 'data-testid="login-restricted-ip">%s<' % STATE["myip"] in r.text
+    assert "User account restricted" not in r.text and 'data-testid="login-username"' not in r.text
+    assert "Attempt <b>1</b> of 3" in r.text
 
 
 def test_forged_headers_do_not_bypass():
+    # separate user so no single user+IP reaches 3 blocked attempts (3rd sends a REAL admin alert e-mail)
+    s0 = admin()
+    t = users_page(s0)
+    if not find_uid(t, "qa_ip_c"):
+        r0 = post(s0, "/admin/users/create", {"username": "qa_ip_c", "name": "QA IP C", "password": PW, "company_ids[]": [company_id(t)],
+                                             "ip_restrict": "1", "ips[]": ["203.0.113.25"], "ip_labels[]": [""]})
+        assert find_uid(r0.text, "qa_ip_c")
     hdr = {"X-Forwarded-For": "203.0.113.25", "X-Real-IP": "203.0.113.25",
            "True-Client-IP": "203.0.113.25", "Forwarded": "for=203.0.113.25"}
-    _, r = staff_login("qa_ip_a", headers=hdr)
-    assert not logged_in(r) and "User account restricted" in r.text
+    _, r = staff_login("qa_ip_c", headers=hdr)
+    assert not logged_in(r) and 'data-testid="login-restricted"' in r.text
     assert "203.0.113.25</span>" not in r.text
     # CF-Connecting-IP spoof: the Cloudflare edge itself rejects it (403) - must never log in
     s = requests.Session()
     g = s.get(f"{BASE_URL}/admin/login")
-    r = s.post(f"{BASE_URL}/admin/login", data={"_csrf": csrf(g.text), "username": "qa_ip_a", "password": PW},
+    r = s.post(f"{BASE_URL}/admin/login", data={"_csrf": csrf(g.text), "username": "qa_ip_c", "password": PW},
                headers={"CF-Connecting-IP": "203.0.113.25", "X-Forwarded-For": "203.0.113.25"}, allow_redirects=False)
     print("CF spoof status", r.status_code)
     assert not logged_in(r)
-    assert r.status_code == 403 or "User account restricted" in r.text
+    assert r.status_code == 403 or 'data-testid="login-restricted"' in r.text
 
 
 def test_allow_my_ip_then_login():
@@ -179,7 +190,9 @@ def test_live_session_kick():
     r = post(s, f"/admin/users/{uid}/ip/{rid}/toggle", {"on": "0"})
     assert ip_rows(r.text, uid)[STATE["myip"]][1] == "OFF"
     p = STATE["a_sess"].get(f"{BASE_URL}/staff", allow_redirects=True)
-    assert "/admin/login" in p.url and "User account restricted" in p.text
+    assert "/admin/login" in p.url and 'data-testid="login-restricted"' in p.text
+    assert "You were signed out because this network is not on your approved office list." in p.text
+    assert "login-restricted-attempts" not in p.text
     # stays signed out even if the IP is turned back on
     post(s, f"/admin/users/{uid}/ip/{rid}/toggle", {"on": "1"})
     p = STATE["a_sess"].get(f"{BASE_URL}/staff", allow_redirects=True)
@@ -243,7 +256,7 @@ def test_unrestricted_user_and_first_ip_turns_on():
     assert "IP restriction is now ON" in flashes(r.text)["success"]
     assert "user-ip-badge-%d" % uid in r.text
     _, lr = staff_login("qa_ip_b")
-    assert not logged_in(lr) and "User account restricted" in lr.text
+    assert not logged_in(lr) and 'data-testid="login-restricted"' in lr.text
 
 
 def test_admin_dashboard_loads():
