@@ -68,11 +68,18 @@ function staff_ip_normalize(string $in): ?string {
     $addr = ip_unmap((string)$addr);
     $bin = filter_var($addr, FILTER_VALIDATE_IP) ? @inet_pton($addr) : false;
     if ($bin === false) return null;
-    $out = inet_ntop($bin);
-    if ($bits === null) return $out;
+    if ($bits === null) return inet_ntop($bin);
     $max = strlen($bin) * 8;
     if (!ctype_digit($bits) || (int)$bits < 1 || (int)$bits > $max) return null;
-    return (int)$bits === $max ? $out : $out . '/' . (int)$bits;
+    $bits = (int)$bits;
+    if ($bits === $max) return inet_ntop($bin);
+    // Store a range as its network address (203.0.113.5/29 -> 203.0.113.0/29).
+    $net = '';
+    for ($i = 0; $i < strlen($bin); $i++) {
+        $keep = max(0, min(8, $bits - $i * 8));
+        $net .= chr(ord($bin[$i]) & ((0xFF << (8 - $keep)) & 0xFF));
+    }
+    return inet_ntop($net) . '/' . $bits;
 }
 
 function staff_ip_rules(int $sid): array {

@@ -104,12 +104,12 @@ function admin_user_ip_route(int $sid, array $seg, string $method): void {
             if ($first && (int)$u['ip_restrict'] !== 1) db()->prepare('UPDATE staff_users SET ip_restrict=1 WHERE id=?')->execute([$sid]);
             flash_set('success', 'IP ' . staff_ip_normalize((string)$_POST['ip']) . ' added for "' . $name . '".' . ($first && (int)$u['ip_restrict'] !== 1 ? ' IP restriction is now ON.' : ''));
         }
-    } elseif (ctype_digit($act) && ($seg[5] ?? '') === 'toggle') {
-        db()->prepare('UPDATE staff_ips SET enabled=? WHERE id=? AND staff_id=?')->execute([$on, (int)$act, $sid]);
-        flash_set('success', 'IP turned ' . ($on ? 'ON' : 'OFF') . ' for "' . $name . '".');
-    } elseif (ctype_digit($act) && ($seg[5] ?? '') === 'delete') {
-        db()->prepare('DELETE FROM staff_ips WHERE id=? AND staff_id=?')->execute([(int)$act, $sid]);
-        flash_set('success', 'IP deleted for "' . $name . '".');
+    } elseif (ctype_digit($act) && in_array($seg[5] ?? '', ['toggle', 'delete'], true)) {
+        $toggle = $seg[5] === 'toggle';
+        $q = db()->prepare($toggle ? 'UPDATE staff_ips SET enabled=? WHERE id=? AND staff_id=?' : 'DELETE FROM staff_ips WHERE id=? AND staff_id=?');
+        $q->execute($toggle ? [$on, (int)$act, $sid] : [(int)$act, $sid]);
+        if ($q->rowCount() === 0) flash_set('error', 'That IP address was not found for "' . $name . '".');
+        else flash_set('success', $toggle ? 'IP turned ' . ($on ? 'ON' : 'OFF') . ' for "' . $name . '".' : 'IP deleted for "' . $name . '".');
     }
     redirect('/admin/users#user-ip-' . $sid);
 }

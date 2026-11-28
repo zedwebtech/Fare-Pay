@@ -162,6 +162,10 @@ php -S 0.0.0.0:3000 -t . router.php
 - The included `.htaccess` blocks HTTP access to `data/`, `*.sqlite`, `*.key`, `*.env`.
   On Nginx, the config above does the same — make sure it's applied.
 - Always serve over HTTPS (session cookies are set `secure`).
+- **Staff IP restriction** (Admin → Users): the visitor IP is the direct connection address, or the
+  Cloudflare `CF-Connecting-IP` when the request comes from Cloudflare. Only when PHP sits behind your own
+  reverse proxy (private address) is `X-Forwarded-For` read, right to left - that proxy must append
+  the real client address (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
 
 ---
 

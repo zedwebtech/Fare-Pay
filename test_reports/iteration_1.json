@@ -1,0 +1,31 @@
+{
+  "summary": "Tested the staff IP restriction feature from end to end on the preview (PHP + SQLite). The HTTP regression suite /app/tests/test_staff_ip_restriction.py passed 13/13. The PHP unit checks for normalize, CIDR matching and client-IP detection (/app/tests/staffip_unit.php) passed 22/22. Playwright UI flows on desktop 1920x1080 all passed. What was verified: the create form switch, Add IP, Use my current IP and remove-row controls work. The create flash shows 'Sign-in is restricted to 2 IP addresses' and invalid IPs ('hello', '300.1.1.1') give a 'Not added: ...' error while the user is still created. The user card shows the 'IP LOCKED · 2' badge and a panel with both IPs ON. Duplicate IPs give 'already in this user's list'. A CIDR range (203.0.113.0/29) is accepted. A wrong password still shows 'Invalid username or password.'. A correct password from a non-listed IP shows 'User account restricted' with the detected IP 34.170.12.145. After 'Use my IP' and '+ Add IP' the user can log in and lands on /staff/company/585/transactions. Turning the browser's IP OFF signs out the live staff session on the next /staff load, which redirects to /admin/login with the restricted banner. Sign-in from anywhere works when the master switch is OFF, when every IP is OFF (status 'no active IP yet') and when all IPs are deleted. A user created without the restriction can log in anywhere and has no badge; adding a first IP turns the restriction on ('IP restriction is now ON') and blocks login. Forged X-Forwarded-For / X-Real-IP / True-Client-IP / Forwarded headers do not get past the restriction. A request with a spoofed CF-Connecting-IP header is rejected with 403 by the Cloudflare edge, so it never reaches the app. The admin dashboard and the Disable / Delete / Save Access / Update Password controls still render. Every qa_ip_ user was deleted and no staff_ips rows were left behind.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /admin/users/{id}/ip/{ipId}/toggle|delete", "issue": "Shows a success flash even when ipId does not exist or belongs to another user (the UPDATE/DELETE affects 0 rows). Nothing harmful happens, but the message is misleading."},
+      {"endpoint": "staff_ip_add / staff_ip_normalize", "issue": "A CIDR with host bits set (e.g. 203.0.113.5/29) is stored as typed rather than as the network address (203.0.113.0/29). The duplicate check only compares exact strings, so overlapping entries (an IP plus a range containing it) are allowed. Matching still works correctly."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/tests/test_staff_ip_restriction.py", "/app/tests/staffip_unit.php", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Optional: in admin_user_ip_route, check rowCount() for toggle/delete and flash an error when no row was affected.",
+    "Optional: store CIDRs as the network address and warn about overlapping rules."
+  ],
+  "critical_code_review_comments": [
+    "access_client_ip() trusts the X-Forwarded-For chain whenever REMOTE_ADDR is private, reading it right to left. That is safe in the preview (the proxy appends the real address) and safe with a standard nginx $proxy_add_x_forwarded_for. It would be spoofable if a production host's local proxy passed the client's raw X-Forwarded-For through unchanged. Worth a note in README-DEPLOY.",
+    "By design, the restricted message only appears after a correct password. This tells someone on an unapproved IP that the password is right, and there is no visible rate limit on /admin/login. Consider adding throttling.",
+    "current_staff() re-checks the IP on every staff page (two small queries per request). That is fine at this scale."
+  ],
+  "updated_files": ["/app/tests/test_staff_ip_restriction.py", "/app/tests/staffip_unit.php"],
+  "success_rate": {"backend": "100% (13/13 HTTP + 22/22 unit)", "frontend": "100%"},
+  "seed_data_creation": "Created and deleted qa_ip_a and qa_ip_b several times (staff ids 31-35). The app's create flow made prefixes QAIPA (id 30) and QAIPB (id 31); deleting the users archived them (deleted=1), but the archived rows remain in the prefixes table. No owner data was touched. Note: an existing user 'test' (id 30) with IP restriction ON (173.249.194.132, label RDB) was created by the owner or E1 at 18:18 UTC and was left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run with: APP_URL=<preview url> FAREPAY_ADMIN_SESS=<admin session cookie value> pytest /app/tests/test_staff_ip_restriction.py -p no:xdist -v (the tests share state and must run in order; the module teardown deletes qa_ip_a/b/c). Unit checks: php /app/tests/staffip_unit.php. The preview egress/browser IP is 34.170.12.145. The Cloudflare edge returns 403 for any request carrying a CF-Connecting-IP header. To query the DB use php PDO on /app/data/paylink.sqlite (the sqlite3 CLI is not installed)."
+}
