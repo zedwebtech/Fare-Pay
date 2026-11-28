@@ -13,6 +13,7 @@ function layout_head(string $title, string $variant = 'admin'): void {
     $bn = h(brand_name());
     $docFonts = function_exists('design_fonts_web_css') ? design_fonts_web_css() : '';
     $cssV = (string)@filemtime(dirname(__DIR__) . '/assets/app.css');
+    $themeHead = $variant === 'public' ? '' : theme_head_html();
     echo <<<HTML
 <!doctype html>
 <html lang="en" class="h-full">
@@ -34,6 +35,7 @@ function layout_head(string $title, string $variant = 'admin'): void {
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Great+Vibes&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <noscript><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Great+Vibes&display=swap" rel="stylesheet"></noscript>
 <link rel="stylesheet" href="/assets/app.css?v={$cssV}">
+{$themeHead}
 <style>{$docFonts}</style>
 <style>
   html{-webkit-text-size-adjust:100%}
@@ -220,7 +222,7 @@ function admin_topbar(): void {
     echo '<span class="hidden sm:block h-10 w-0.5 rounded-full bg-slate-300" aria-hidden="true"></span>';
     echo '<span class="flex flex-col leading-tight text-center sm:text-left min-w-0"><span class="text-[11px] sm:text-lg tracking-[0.12em] sm:tracking-[0.18em] font-extrabold bg-gradient-to-r from-slate-800 to-slate-500 bg-clip-text text-transparent whitespace-nowrap">ADMIN CONTROL PANEL</span><span class="hidden sm:block text-[11px] text-slate-400 tracking-wide font-medium whitespace-nowrap">Payment operations dashboard</span></span>';
     echo '</a>';
-    if ($out) echo '<a href="'.$out.'" style="position:absolute;right:0;top:50%;transform:translateY(-50%)" class="inline-flex items-center gap-1.5 text-xs font-bold px-4 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-700 transition-colors shadow-sm" data-testid="nav-logout"><span>&#8617;</span> <span class="hidden sm:inline">Logout</span></a>';
+    if ($out) echo '<div style="position:absolute;right:0;top:50%;transform:translateY(-50%)" class="flex items-center gap-3"><a href="'.$out.'" class="inline-flex items-center gap-1.5 text-xs font-bold px-4 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-700 transition-colors shadow-sm" data-testid="nav-logout"><span>&#8617;</span> <span class="hidden sm:inline">Logout</span></a><span class="pl-theme-d">'.theme_toggle_html().'</span></div>';
     echo '</div>';
 
     // Second row: utility nav, centered, on a divider
@@ -233,6 +235,7 @@ function admin_topbar(): void {
         echo '<a href="/admin/backup" class="'.$pill.' text-emerald-700 hover:bg-emerald-50" data-testid="nav-backup">Backup</a>';
         echo '<a href="/admin/settings" class="'.$pill.' text-slate-600 hover:bg-slate-100" data-testid="nav-mailserver">SMTP &amp; Alerts</a>';
         echo '<button type="button" id="pl-bell" data-testid="nav-push-bell" class="'.$pill.' text-indigo-700 hover:bg-indigo-50" style="display:none">&#128276; Enable alerts</button>';
+        echo '<span class="pl-theme-m">'.theme_toggle_html('-mobile').'</span>';
     }
     echo '</div>';
     // Main tabs (Dashboard ... Chargebacks) on every admin page; on /admin they keep the company filters.
@@ -397,7 +400,58 @@ function layout_foot(): void {
         echo '<img src="/assets/mascots/'.pl_page_mascot().'.webp" alt="" aria-hidden="true" class="pl-float-mascot" data-testid="page-mascot">';
         echo '<script>(function(){function m(){document.querySelectorAll(\'[data-testid$="-empty"]\').forEach(function(e){var t=e.tagName==="TR"?e.querySelector("td"):e;if(!t||t.querySelector(".pl-empty-m"))return;var i=new Image();i.src="/assets/mascots/search.webp";i.alt="";i.className="pl-empty-m";t.insertBefore(i,t.firstChild);t.classList.add("text-center");});}m();new MutationObserver(m).observe(document.body,{childList:true,subtree:true});})();</script>';
     }
+    if (($GLOBALS['pl_layout_variant'] ?? '') !== 'public') theme_foot_html();
     echo '</body></html>';
+}
+
+/* Light / System / Dark switch (saved per browser). */
+function theme_head_html(): string {
+    $v = (string)@filemtime(dirname(__DIR__) . '/assets/dark.css');
+    return '<script>(function(){var r=document.documentElement,m="light";try{m=localStorage.getItem("pl-theme")||"light";}catch(e){}if(["light","system","dark"].indexOf(m)<0)m="light";'
+        . 'var d=m==="dark"||(m==="system"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);r.classList.toggle("dark",d);r.setAttribute("data-theme",m);})();</script>'
+        . '<link rel="stylesheet" href="/assets/dark.css?v=' . $v . '">'
+        . '<style data-nodark>.pl-theme{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:#f1f5f9;border:1px solid #e2e8f0;flex:none}'
+        . '.pl-theme-btn{height:28px;width:28px;border-radius:999px;display:grid;place-items:center;color:#64748b;transition:background-color .2s ease,color .2s ease,box-shadow .2s ease,transform .15s ease}'
+        . '.pl-theme-btn svg{width:16px;height:16px}.pl-theme-btn:hover{color:#0f172a;transform:translateY(-1px)}'
+        . '.pl-theme-btn[aria-checked=true]{background:#fff;color:#0f172a;box-shadow:0 1px 2px rgba(15,23,42,.14),0 0 0 1px rgba(15,23,42,.06)}'
+        . '.pl-theme-btn:focus-visible{outline:2px solid #38bdf8;outline-offset:1px}'
+        . 'html.dark .pl-theme{background:#141d33;border-color:#2c3b5e}html.dark .pl-theme-btn{color:#8d9bbd}html.dark .pl-theme-btn:hover{color:#e3e9f6}'
+        . 'html.dark .pl-theme-btn[aria-checked=true]{background:#2c3d66;color:#fde68a;box-shadow:0 0 0 1px rgba(148,170,220,.2),0 4px 12px -4px rgba(56,189,248,.5)}'
+        . '.pl-theme-float{position:fixed;top:14px;right:14px;z-index:60}.pl-theme-d{display:none}.pl-theme-m{display:inline-flex}@media (min-width:640px){.pl-theme-d{display:inline-flex}.pl-theme-m{display:none}}'
+        . '@media (max-width:480px){.pl-theme-btn{height:24px;width:24px}.pl-theme-btn svg{width:14px;height:14px}}</style>';
+}
+
+function theme_toggle_html(string $sfx = ''): string {
+    $GLOBALS['pl_theme_toggle'] = true;
+    $svg = fn(string $p) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $p . '</svg>';
+    $modes = [
+        'light'  => ['Light mode', '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'],
+        'system' => ['Match my device', '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>'],
+        'dark'   => ['Dark mode', '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'],
+    ];
+    $o = '<div class="pl-theme" role="radiogroup" aria-label="Colour theme" data-testid="theme-toggle' . $sfx . '">';
+    foreach ($modes as $m => [$label, $path]) {
+        $o .= '<button type="button" class="pl-theme-btn" role="radio" aria-checked="' . ($m === 'light' ? 'true' : 'false') . '" data-theme-set="' . $m . '" aria-label="' . $label . '" title="' . $label . '" data-testid="theme-' . $m . '-btn' . $sfx . '">' . $svg($path) . '</button>';
+    }
+    return $o . '</div>';
+}
+
+function theme_foot_html(): void {
+    if (empty($GLOBALS['pl_theme_toggle'])) echo '<div class="pl-theme-float">' . theme_toggle_html('-float') . '</div>';
+    echo '<script>(function(){var r=document.documentElement,mq=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;'
+        . 'function mode(){return r.getAttribute("data-theme")||"light";}'
+        . 'function charts(){if(!window.Chart||!Chart.defaults)return;var d=r.classList.contains("dark");Chart.defaults.color=d?"#9fb0d3":"#666";Chart.defaults.borderColor=d?"rgba(148,170,220,.14)":"rgba(0,0,0,0.1)";'
+        . 'var M={"#f1f5f9":"rgba(148,170,220,.14)","#e2e8f0":"rgba(148,170,220,.18)","#fff":"#1a2540","#ffffff":"#1a2540","#0f172a":"#0a1120"};'
+        . 'function sw(o,k){if(!o)return;if(o["$pl_"+k]===undefined)o["$pl_"+k]=o[k];var v=o["$pl_"+k];if(typeof v==="string"&&M[v.toLowerCase()])o[k]=d?M[v.toLowerCase()]:v;}'
+        . 'var all=Chart.instances||{};Object.keys(all).forEach(function(k){var c=all[k];try{var sc=(c.options&&c.options.scales)||{};Object.keys(sc).forEach(function(n){sw(sc[n].grid,"color");});'
+        . '(c.data.datasets||[]).forEach(function(ds){sw(ds,"borderColor");});c.update("none");}catch(e){}});}'
+        . 'function apply(m,anim){var d=m==="dark"||(m==="system"&&mq&&mq.matches);if(anim){r.classList.add("pl-theme-anim");clearTimeout(apply.t);apply.t=setTimeout(function(){r.classList.remove("pl-theme-anim");},450);}'
+        . 'r.classList.toggle("dark",d);r.setAttribute("data-theme",m);document.querySelectorAll("[data-theme-set]").forEach(function(b){b.setAttribute("aria-checked",b.getAttribute("data-theme-set")===m?"true":"false");});'
+        . 'var mt=document.querySelector("meta[name=theme-color]");if(mt)mt.setAttribute("content",d?"#131c31":"#0ea5e9");charts();}'
+        . 'document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("[data-theme-set]");if(!b)return;e.preventDefault();var m=b.getAttribute("data-theme-set");try{localStorage.setItem("pl-theme",m);}catch(x){}apply(m,true);});'
+        . 'if(mq){var h=function(){if(mode()==="system")apply("system",true);};if(mq.addEventListener)mq.addEventListener("change",h);else if(mq.addListener)mq.addListener(h);}'
+        . 'addEventListener("storage",function(e){if(e.key==="pl-theme")apply(e.newValue||"light",true);});'
+        . 'apply(mode(),false);addEventListener("load",charts);})();</script>';
 }
 
 /* Small cartoon mascot image (theme decoration). */
@@ -436,6 +490,7 @@ function staff_topbar(array $staff): void {
     if ($codes) echo '<span class="text-[11px] font-extrabold px-2 py-1 rounded-full bg-brand-50 text-brand-700 ring-1 ring-brand-200" data-testid="staff-prefix-badge">PREFIX '.h(implode(', ', $codes)).'</span>';
     echo '<span class="hidden sm:inline text-xs font-semibold text-slate-500" data-testid="staff-name">'.h($staff['name'] ?: $staff['username']).'</span>';
     echo '<a href="/staff/logout" data-testid="staff-logout" class="text-xs font-semibold px-3 py-1.5 rounded-full bg-slate-800 text-white hover:bg-slate-700">Logout</a>';
+    echo theme_toggle_html();
     echo '</div></div></header>';
 }
 
