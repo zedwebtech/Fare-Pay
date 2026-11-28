@@ -11,6 +11,7 @@ require_once __DIR__ . '/admin_ppdirect.php';
 require_once __DIR__ . '/admin_cbreview.php';
 require_once __DIR__ . '/admin_ppmoney.php';
 require_once __DIR__ . '/admin_updates.php';
+require_once __DIR__ . '/admin_staffip.php';
 require_once __DIR__ . '/admin_prefixreport.php';
 
 function admin_route(array $seg, string $method): void {
@@ -211,6 +212,7 @@ function admin_route(array $seg, string $method): void {
             if ($sub === 'setactive' && $method === 'POST') { admin_user_setactive($suid); return; }
             if ($sub === 'assign'    && $method === 'POST') { admin_user_assign($suid); return; }
             if ($sub === 'password'  && $method === 'POST') { admin_user_password($suid); return; }
+            if ($sub === 'ip') { admin_user_ip_route($suid, $seg, $method); return; }
             if ($sub === '' && $method === 'GET') { admin_user_overview($suid); return; }
         }
         admin_users_page(); return;
@@ -340,8 +342,11 @@ function admin_route(array $seg, string $method): void {
 /* ---------------- Login ---------------- */
 function admin_login(string $method): void {
     $err = '';
+    $restrictedIp = (string)($_SESSION['staff_ip_blocked'] ?? '');
+    unset($_SESSION['staff_ip_blocked']);
     if ($method === 'POST') {
         csrf_check();
+        $restrictedIp = '';
         $u = trim((string)($_POST['username'] ?? ''));
         $p = (string)($_POST['password'] ?? '');
         $stmt = db()->prepare('SELECT * FROM admins WHERE username = ?');
@@ -357,12 +362,17 @@ function admin_login(string $method): void {
         $sstmt->execute([$u]);
         $staff = $sstmt->fetch();
         if ($staff && password_verify($p, $staff['password_hash'])) {
-            session_regenerate_id(true);
-            unset($_SESSION['admin_id']);
-            $_SESSION['staff_id'] = (int)$staff['id'];
-            redirect('/staff');
+            if (staff_ip_allowed($staff)) {
+                session_regenerate_id(true);
+                unset($_SESSION['admin_id']);
+                $_SESSION['staff_id'] = (int)$staff['id'];
+                redirect('/staff');
+            }
+            $restrictedIp = access_client_ip() ?: 'unknown';
+            error_log('[farepay] staff "' . $staff['username'] . '" sign-in blocked by IP restriction from ' . $restrictedIp);
+        } else {
+            $err = 'Invalid username or password.';
         }
-        $err = 'Invalid username or password.';
     }
     layout_head('Admin Login');
     echo '<div class="min-h-full grid place-items-center px-4 py-16">';
@@ -373,6 +383,7 @@ function admin_login(string $method): void {
     echo '<div class="bg-white rounded-2xl shadow-xl border border-slate-100 p-6">';
     if (isset($_GET['reset'])) echo '<div class="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm px-3 py-2" data-testid="reset-success-banner">Your admin username &amp; password were updated. Sign in with your new details.</div>';
     if ($err) echo '<div class="mb-4 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm px-3 py-2">'.h($err).'</div>';
+    if ($restrictedIp !== '') echo '<div class="mb-4 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm px-3 py-2.5" data-testid="login-restricted"><b class="block text-rose-800">&#128274; User account restricted</b>This account can only be used from approved office IP addresses. Your IP: <span class="font-mono font-semibold" data-testid="login-restricted-ip">'.h($restrictedIp).'</span></div>';
     echo '<form method="post" action="/admin/login" class="space-y-4">'.csrf_field();
     echo '<div><label class="block text-xs font-semibold text-slate-500 mb-1">USERNAME</label>
         <input name="username" value="" placeholder="Enter username" autocomplete="username" data-testid="login-username" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none"></div>';
@@ -6159,6 +6170,7 @@ function admin_users_page(): void {
     echo '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start"><div><label class="block text-xs font-semibold text-slate-500 mb-1">PREFIX <span class="font-normal text-slate-400">(optional)</span></label><input name="prefix" maxlength="10" list="free-prefixes" placeholder="e.g. DA01" data-testid="new-user-prefix" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm uppercase font-bold tracking-wide focus:ring-2 focus:ring-brand-500 outline-none"><datalist id="free-prefixes">'.implode('', array_map(fn($c) => '<option value="'.h($c).'">', $freePx)).'</datalist></div>';
     echo '<div class="sm:col-span-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-xs text-slate-600" data-testid="new-user-prefix-note"><b class="text-slate-700">Prefix:</b> type the code this user works under (letters and numbers), or leave it empty to make one from the username (e.g. <span class="font-bold text-brand-700">AGENT_KATE &rarr; AGENTKATE</span>). It belongs to this user only, every sale through their links is tagged with it, and it shows on each payment here in the admin panel.</div></div>';
     echo '<label class="flex items-start gap-2 cursor-pointer rounded-xl bg-brand-50/60 border border-brand-100 px-3 py-2.5" data-testid="new-user-genlinks-label"><input type="checkbox" name="gen_links" value="1" checked class="mt-0.5 rounded" data-testid="new-user-genlinks"><span><span class="block text-sm font-semibold text-slate-700">Create the personal payment link(s) for each assigned company</span><span class="block text-xs text-slate-400">One open-amount link per ticked gateway, owned by this user and tagged to their prefix. Access codes, on/off and deletion are managed on each company\'s Payment Links page.</span></span></label>';
+    echo staff_ip_create_fields();
     echo '<button data-testid="create-user-btn" class="rounded-xl bg-brand-500 text-white font-semibold px-6 py-2.5 hover:bg-brand-600">Create User</button>';
     echo '</form></div>';
 
@@ -6176,6 +6188,7 @@ function admin_users_page(): void {
         echo '<div><div class="flex items-center gap-2 flex-wrap"><h4 class="font-bold text-slate-800"><a href="/admin/users/'.$sid.'" class="hover:text-brand-600" data-testid="user-name-link-'.$sid.'">'.h($u['username']).'</a></h4>';
         echo $enabled ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold" data-testid="user-status-'.$sid.'">ENABLED</span>' : '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-500 font-bold" data-testid="user-status-'.$sid.'">DISABLED</span>';
         if ($ucodes) echo '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-brand-50 text-brand-700 font-bold" data-testid="user-prefix-'.$sid.'" title="Sales through this user\'s links are tagged with this prefix">PREFIX '.h(implode(', ', $ucodes)).'</span>';
+        echo staff_ip_badge($u);
         echo '</div><p class="text-xs text-slate-400">'.h($u['name']?:'-').'</p></div>';
         echo '<div class="flex items-center gap-2 flex-wrap">';
         echo '<a href="/admin/users/'.$sid.'" data-testid="user-overview-btn-'.$sid.'" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-brand-500 text-white hover:bg-brand-600">&#128200; Overview &amp; sales</a>';
@@ -6194,6 +6207,7 @@ function admin_users_page(): void {
         echo '</div>';
         echo '<p class="text-[11px] text-slate-400 mt-1">They sign in here with their username <b>'.h($u['username']).'</b> and password &mdash; and are taken straight to their assigned companies.</p>';
         echo '</div>';
+        echo staff_ip_panel($u);
 
         // Personal payment links (one per company, owned by this user, tagged to their prefix)
         $pl = db()->prepare("SELECT l.*, c.name company_name, c.slug FROM payment_links l JOIN companies c ON c.id=l.company_id WHERE l.staff_id=? AND COALESCE(l.expired_at,'')='' ORDER BY c.name, l.created_at");
@@ -6267,8 +6281,11 @@ function admin_user_create(): void {
         $pid = staff_primary_prefix_id($sid);
         $made = 0;
         if (isset($_POST['gen_links'])) { $made = staff_personal_links_from_post($sid, $companies); }
+        $ipErrs = staff_ip_save_from_post($sid);
+        $ipN = staff_ip_active_count($sid);
         $code = prefix_code_map()[$pid] ?? '';
-        flash_set('success','Staff user "'.$username.'" created'.($code !== '' ? ' with prefix '.$code : '').($made ? ' and '.$made.' personal payment link'.($made===1?'':'s').' generated' : '').'.');
+        flash_set('success','Staff user "'.$username.'" created'.($code !== '' ? ' with prefix '.$code : '').($made ? ' and '.$made.' personal payment link'.($made===1?'':'s').' generated' : '').'.'.($ipN ? ' Sign-in is restricted to '.$ipN.' IP address'.($ipN===1?'':'es').'.' : ''));
+        if ($ipErrs) flash_set('error', 'Not added: '.implode(' ', $ipErrs));
     } catch (\Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
         flash_set('error', str_contains($e->getMessage(),'UNIQUE') ? 'That username already exists.' : 'Could not create user.');
@@ -6289,6 +6306,7 @@ function admin_user_delete(int $sid): void {
     $db = db();
     $db->prepare('DELETE FROM staff_companies WHERE staff_id=?')->execute([$sid]);
     $db->prepare('DELETE FROM staff_prefixes WHERE staff_id=?')->execute([$sid]);
+    $db->prepare('DELETE FROM staff_ips WHERE staff_id=?')->execute([$sid]);
     // Their links stay (sales history), but no longer belong to anyone.
     $db->prepare('UPDATE payment_links SET staff_id=NULL WHERE staff_id=?')->execute([$sid]);
     $db->prepare('DELETE FROM staff_users WHERE id=?')->execute([$sid]);

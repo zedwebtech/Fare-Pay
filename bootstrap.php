@@ -50,6 +50,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 }
 
 require_once __DIR__ . '/lib/helpers.php';
+require_once __DIR__ . '/lib/staffip.php';
 require_once __DIR__ . '/lib/db.php';
 require_once __DIR__ . '/lib/gwaccounts.php';
 require_once __DIR__ . '/lib/gateways.php';

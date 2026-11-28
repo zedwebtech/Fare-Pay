@@ -426,6 +426,7 @@ function current_staff(): ?array {
     $st->execute([(int)$_SESSION['staff_id']]);
     $row = $st->fetch();
     if (!$row) { unset($_SESSION['staff_id']); return null; }
+    if (!staff_ip_allowed($row)) { unset($_SESSION['staff_id']); $_SESSION['staff_ip_blocked'] = access_client_ip() ?: 'unknown'; return null; }
     return $row;
 }
 function staff_company_ids(int $sid): array {

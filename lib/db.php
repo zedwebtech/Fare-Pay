@@ -169,7 +169,7 @@ function db_sqlite_fresh_copy_guard(): void {
 
 /* Schema + seed run once per code version per database (marker file in data/), not on
  * every request: ~70 DDL/PRAGMA statements per page load added up on shared hosting. */
-const DB_SCHEMA_VERSION = 39;
+const DB_SCHEMA_VERSION = 40;
 function db_init(): void {
     if (!db_is_mysql()) {
         // SQLite: the version lives inside the database file itself, so a database copied in from a
@@ -213,7 +213,8 @@ function mysql_table_defs(): array {
         'mail_queue' => 'id INT AUTO_INCREMENT PRIMARY KEY, to_email VARCHAR(190) NOT NULL, to_name VARCHAR(190), subject TEXT, body_html MEDIUMTEXT, attachments_json MEDIUMTEXT, status VARCHAR(32) NOT NULL DEFAULT \'queued\', attempts INT NOT NULL DEFAULT 0, max_attempts INT NOT NULL DEFAULT 3, last_error TEXT, next_attempt_at VARCHAR(40), created_at VARCHAR(40), sent_at VARCHAR(40), from_name VARCHAR(190), thread_key VARCHAR(190), INDEX idx_mq_status (status), sent_via TEXT',
         'prefixes' => 'id INT AUTO_INCREMENT PRIMARY KEY, company_id INT NOT NULL, code VARCHAR(64) NOT NULL, label VARCHAR(190), created_at VARCHAR(40), deleted INT DEFAULT 0, UNIQUE KEY uq_prefix (company_id, code)',
         'customer_prefixes' => 'id INT AUTO_INCREMENT PRIMARY KEY, company_id INT NOT NULL, customer_email VARCHAR(190) NOT NULL, prefix_id INT, UNIQUE KEY uq_custpref (company_id, customer_email)',
-        'staff_users' => 'id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(190) NOT NULL UNIQUE, password_hash TEXT NOT NULL, name VARCHAR(190), enabled INT NOT NULL DEFAULT 1, created_at VARCHAR(40) NOT NULL',
+        'staff_users' => 'id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(190) NOT NULL UNIQUE, password_hash TEXT NOT NULL, name VARCHAR(190), enabled INT NOT NULL DEFAULT 1, created_at VARCHAR(40) NOT NULL, ip_restrict INT NOT NULL DEFAULT 0',
+        'staff_ips' => 'id INT AUTO_INCREMENT PRIMARY KEY, staff_id INT NOT NULL, ip VARCHAR(64) NOT NULL, label VARCHAR(190), enabled INT NOT NULL DEFAULT 1, created_at VARCHAR(40) NOT NULL, INDEX idx_staff_ips (staff_id)',
         'staff_companies' => 'staff_id INT NOT NULL, company_id INT NOT NULL, PRIMARY KEY (staff_id, company_id)',
         'staff_prefixes' => 'staff_id INT NOT NULL, prefix_id INT NOT NULL, PRIMARY KEY (staff_id, prefix_id)',
         'password_resets' => 'id INT AUTO_INCREMENT PRIMARY KEY, admin_id INT NOT NULL, token_hash VARCHAR(190) NOT NULL UNIQUE, expires_at BIGINT NOT NULL, used_at BIGINT, created_at BIGINT NOT NULL',
@@ -237,7 +238,7 @@ function db_create_schema_mysql(): void {
         $db->exec("CREATE TABLE IF NOT EXISTS `$name` ($cols) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     }
     // Columns added after the table first shipped (existing MySQL databases).
-    foreach ([['mail_queue', 'sent_via', 'TEXT'], ['link_sends', 'short_code', 'VARCHAR(16)'], ['paypal_disputes', 'evidence_count', 'INT DEFAULT 0'], ['paypal_disputes', 'evidence_at', 'VARCHAR(40)'], ['paypal_disputes', 'evidence_checked', 'VARCHAR(40)'], ['payment_links', 'link_kind', "VARCHAR(16) DEFAULT 'general'"], ['payment_links', 'expired_at', 'VARCHAR(40)'], ['payment_links', 'paid_order_uid', 'VARCHAR(64)'], ['companies', 'niche', "VARCHAR(16) DEFAULT 'digital'"], ['link_sends', 'staff_id', 'INT'], ['orders', 'fx_usd', 'DOUBLE'], ['orders', 'fx_source', 'VARCHAR(16)'], ['pp_direct', 'lock_at', 'VARCHAR(40)'], ['pp_direct', 'is_new', 'INT DEFAULT 0'], ['pp_direct', 'docs_try_at', 'VARCHAR(40)'], ['paypal_disputes', 'evidence_json', 'MEDIUMTEXT'], ['paypal_disputes', 'outcome_code', 'VARCHAR(64)'], ['paypal_disputes', 'outcome_reason', 'VARCHAR(128)'], ['paypal_disputes', 'channel', 'VARCHAR(32)']] as [$tbl, $col, $def]) {
+    foreach ([['mail_queue', 'sent_via', 'TEXT'], ['link_sends', 'short_code', 'VARCHAR(16)'], ['paypal_disputes', 'evidence_count', 'INT DEFAULT 0'], ['paypal_disputes', 'evidence_at', 'VARCHAR(40)'], ['paypal_disputes', 'evidence_checked', 'VARCHAR(40)'], ['payment_links', 'link_kind', "VARCHAR(16) DEFAULT 'general'"], ['payment_links', 'expired_at', 'VARCHAR(40)'], ['payment_links', 'paid_order_uid', 'VARCHAR(64)'], ['companies', 'niche', "VARCHAR(16) DEFAULT 'digital'"], ['link_sends', 'staff_id', 'INT'], ['orders', 'fx_usd', 'DOUBLE'], ['orders', 'fx_source', 'VARCHAR(16)'], ['pp_direct', 'lock_at', 'VARCHAR(40)'], ['pp_direct', 'is_new', 'INT DEFAULT 0'], ['pp_direct', 'docs_try_at', 'VARCHAR(40)'], ['paypal_disputes', 'evidence_json', 'MEDIUMTEXT'], ['paypal_disputes', 'outcome_code', 'VARCHAR(64)'], ['paypal_disputes', 'outcome_reason', 'VARCHAR(128)'], ['paypal_disputes', 'channel', 'VARCHAR(32)'], ['staff_users', 'ip_restrict', 'INT NOT NULL DEFAULT 0']] as [$tbl, $col, $def]) {
         try {
             if (!$db->query("SHOW COLUMNS FROM `$tbl` LIKE " . $db->quote($col))->fetch()) $db->exec("ALTER TABLE `$tbl` ADD COLUMN `$col` $def");
         } catch (\Throwable $e) { error_log('[farepay schema] ' . $e->getMessage()); }
@@ -579,6 +580,17 @@ function db_create_schema_sqlite(): void {
         prefix_id INTEGER NOT NULL,
         PRIMARY KEY (staff_id, prefix_id)
     )');
+    // Staff IP restriction: approved sign-in addresses per staff user (lib/staffip.php)
+    add_column_if_missing('staff_users', 'ip_restrict', 'INTEGER NOT NULL DEFAULT 0');
+    $db->exec('CREATE TABLE IF NOT EXISTS staff_ips (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        staff_id INTEGER NOT NULL,
+        ip TEXT NOT NULL,
+        label TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+    )');
+    $db->exec('CREATE INDEX IF NOT EXISTS idx_staff_ips ON staff_ips(staff_id)');
 
     // Admin password-reset tokens (hashed, single-use, expiring)
     $db->exec('CREATE TABLE IF NOT EXISTS password_resets (
