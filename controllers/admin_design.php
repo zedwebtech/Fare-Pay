@@ -65,7 +65,7 @@ function design_picker_widget(string $suffix, int $cid = 0): string {
     if ($cur) {
         $summary = '<div class="mt-2 rounded-lg bg-white border border-slate-200 px-3 py-2 text-xs text-slate-600" data-testid="design-current-' . $s . '">'
             . '<span class="font-semibold text-slate-700">Current design:</span> Invoice <b>' . h($cur['inv']['name']) . '</b> (' . h(design_invoice_families()[$cur['inv']['family']]['name'] ?? '') . ') &middot; Receipt <b>' . h($cur['rcp']['name']) . '</b> (' . h(design_receipt_families()[$cur['rcp']['family']]['name'] ?? '') . ') &middot; Signature <b>' . h($cur['sig']['name']) . '</b>'
-            . '<span class="inline-block ml-2 align-middle">' . signature_html(company_by_id($cid)['name'] ?? 'Signature', $cur['sig'], 18, true) . '</span>'
+            . '<span class="inline-block ml-2 align-middle rounded-md px-1.5" style="background:#fff">' . signature_html(company_by_id($cid)['name'] ?? 'Signature', $cur['sig'], 18, true) . '</span>'
             . '<div class="mt-1"><a href="/admin/company/' . $cid . '/design/pdf?doc=invoice" target="_blank" class="text-brand-600 underline font-semibold" data-testid="design-pdf-invoice">Preview invoice PDF</a> &middot; <a href="/admin/company/' . $cid . '/design/pdf?doc=receipt" target="_blank" class="text-brand-600 underline font-semibold" data-testid="design-pdf-receipt">Preview receipt PDF</a></div></div>';
     }
     $btn = ai_available() ? '&#10024; Generate designs with AI' : '&#10024; Generate designs';

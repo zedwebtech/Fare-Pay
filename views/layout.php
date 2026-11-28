@@ -479,7 +479,7 @@ function pl_page_mascot(): string {
 function staff_topbar(array $staff): void {
     pl_filter_keeper_js();
     echo '<header class="bg-white border-b border-slate-200 sticky top-0 z-30">';
-    echo '<div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">';
+    echo '<div class="max-w-7xl mx-auto px-4 min-h-[64px] py-2 flex flex-wrap items-center justify-between gap-2">';
     echo '<a href="/staff" class="flex items-center gap-2">';
     echo brand_wordmark_html('pl-wm-sm', true, 'staff-wordmark', 'staff-brand-logo');
     echo '<span class="hidden sm:block h-8 w-0.5 rounded-full bg-slate-300 mx-1" aria-hidden="true"></span>';

@@ -1,0 +1,30 @@
+{
+  "summary": "Frontend-only test of the Light / System / Dark theme switch (PHP app) using the admin and staff QA session cookies. I only browsed pages and clicked theme buttons. 9 of 10 requested features pass. Desktop pill (theme-toggle) sits right of Logout, starts on Light with aria-checked=true. Dark adds html.dark and saves pl-theme=dark. The page background is dim navy rgb(19,28,49), not black, and the dark class is already set on reload, so there is no light flash. System follows emulate_media live in both directions. Light gives back the original look (white cards, ink outlines, hard shadows). Mobile 390px: desktop pill hidden, theme-toggle-mobile shows in the second header row, no horizontal overflow on /admin, customers, links/sent, links/specific, chargebacks, settings or finance. The Menu dropdown reads well in dark. /admin/login shows theme-toggle-float and its buttons work. /staff shows theme-toggle after staff-logout on desktop and at 375px with no overflow. The choice carries across pages and syncs to a second open tab through the storage event. Public pages (/air-nexaplus-llc link list and the not-found page) stay white with localStorage pl-theme=dark: no dark.css, no toggle. Inbox message iframe keeps its own light email background. An automatic contrast scan of all 13 requested admin pages found no leftover white panels and readable select/option colours. It found one dark-mode readability problem (see below). The other flagged items are white text on brand-500 / emerald-500 buttons, which look the same in light mode, so they are not caused by the theme.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Company overview > Document Design > 'Current design' line (signature preview)", "issue": "In dark mode the signature sample ('AIR NEXAPLUS LLC' in Great Vibes script plus the dotted 'E-SIGNED' stamp) uses inline color #7c2d12 on the box that turned navy rgb(26,37,64). Contrast is 1.62:1, so it is almost invisible. The parent is 'div.mt-2.rounded-lg.bg-white.border.border-slate-200.px-3.py-2.text-xs.text-slate-600' inside 'div.rounded-xl.border.border-slate-200.bg-slate-50/60.p-4'. Fix: keep the signature preview on a white 'paper' chip in dark mode (exclude it from the dark override or give the inline-block wrapper a white background), or lighten the signature colour when html.dark is set.", "selector": "/admin/company/585 - div[style*='color:#7c2d12']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Staff header at 375px", "issues": ["The QA staff user has no prefix badge, and the theme pill already ends exactly at the 16px right padding (x 275-359 of 375). A real staff user with a 'PREFIX XYZ' badge (staff-prefix-badge) will probably overflow or squeeze the header at 375px. Not checked with real staff; consider hiding the badge below sm or letting the header wrap."]},
+      {"screen": "All pages (light and dark)", "issues": ["White text on bg-brand-500 (#0ea5e9) has 2.77:1 contrast and on emerald-500 2.54:1 (Save, Create Link, Send to customer, Open payment page). This existed before the theme work and looks the same in light mode; optional: use brand-600 for button backgrounds."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/theme_contrast.js"],
+  "action_items": [
+    "Fix dark-mode readability of the signature/e-signed preview in Company overview > Document Design (inline color #7c2d12 on navy, 1.62:1).",
+    "Optional: check the staff header at 375px for a staff user who has a prefix badge."
+  ],
+  "critical_code_review_comments": [
+    "theme_head_html() runs the inline script before dark.css loads, so there is no flash. The default is 'light' and invalid values fall back to light.",
+    "Elements with inline style colours (signature preview, maybe the PDF/receipt preview snippets) are not covered by the generated dark.css. Look for other inline 'color:#' preview blocks shown inside admin cards.",
+    "The theme_foot_html click handler calls e.preventDefault() on every [data-theme-set] click. This is fine because they are type=button."
+  ],
+  "updated_files": ["/app/tests/theme_contrast.js (new helper JS for contrast scanning; no app code changed)"],
+  "success_rate": {"backend": "N/A (skipped as requested)", "frontend": "~95% (10/10 requested flows tested; 9 pass, 1 has a contrast defect on one element)"},
+  "seed_data_creation": "None. Side effect: opening inbox message /admin/company/585/inbox/525 (PayPal 'Congrats! You're now eligible...') to check the iframe has probably marked it as read. That is a read-flag change on the owner's data. No other data was touched and Logout was never clicked.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Theme checks: run /app/tests/theme_contrast.js via page.evaluate(open(...).read()) with localStorage pl-theme=dark. It lists text below 3:1 contrast and near-white panels. Admin cookie farepay_sess=qatheme7f3a9c2e81d4b6, staff cookie qastafftheme91b2c3d4e5. Public pages use the 'public' layout variant and never load dark.css."
+}
