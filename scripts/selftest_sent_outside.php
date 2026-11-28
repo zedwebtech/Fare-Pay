@@ -85,6 +85,14 @@ db()->prepare('UPDATE link_sends SET outside=2 WHERE id=?')->execute([(int)$er['
 db()->prepare('UPDATE payment_links SET active=0 WHERE id=?')->execute([$e]);
 link_send_sync_outside($cid);
 ok(!isset($rows()[$e]) && in_array($e, $specTab(), true) && (int)db()->query("SELECT COUNT(*) FROM link_sends WHERE link_id=$e")->fetchColumn() === 1, 'Removed card stays removed; link is back in Specific (off)');
+// 8b) removed through the trash (event logged), link switched back on, customer tries again -> card comes back
+link_send_event((int)$er['id'], 'removed', 'Removed');
+db()->prepare('UPDATE link_send_events SET at=? WHERE send_id=? AND type=?')->execute([gmdate('c', time() - 60), (int)$er['id'], 'removed']);
+db()->prepare('UPDATE orders SET created_at=? WHERE link_id=?')->execute([gmdate('c', time() - 120), $e]);
+link_send_sync_outside($cid);
+ok(!isset($rows()[$e]), 'Removed card does not come back on its own');
+$order($e, 'failed');
+ok(isset($rows()[$e]) && !in_array($e, $specTab(), true), 'Removed card comes back when the customer tries again later');
 // 9) General links are never moved
 $g = $mk('Open amount', 0.0, 'general');
 $order($g, 'paid');

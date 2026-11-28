@@ -60,6 +60,7 @@ $o = ['uid' => 'qa-avs', 'company_id' => $cid, 'status' => 'paid', 'gateway' => 
     'raw' => json_encode(['purchase_units' => [['payments' => ['captures' => [['id' => 'CAP1', 'status' => 'COMPLETED', 'processor_response' => ['avs_code' => 'A', 'cvv_code' => 'M', 'response_code' => '0000']]]]]]])];
 $d = decline_info($o);
 ok(($d['avs']['code'] ?? '') === 'A', 'AVS code A is read from the PayPal capture');
+foreach (db()->query("SELECT id FROM link_sends WHERE company_id=$cid")->fetchAll(PDO::FETCH_COLUMN) as $sid) db()->prepare('DELETE FROM link_send_events WHERE send_id=?')->execute([(int)$sid]);
 db()->prepare('DELETE FROM link_sends WHERE company_id=?')->execute([$cid]);
 db()->prepare('DELETE FROM orders WHERE company_id=?')->execute([$cid]);
 db()->prepare('DELETE FROM pp_direct WHERE company_id=?')->execute([$cid]);

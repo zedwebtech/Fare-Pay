@@ -1,0 +1,43 @@
+{
+  "summary": "Tested the 'Sent outside' feature end to end in the browser with the admin session cookie, mutating only QA company 594. The 5 cards, statuses, pills, stats, filters, expanded panels, closed panel copy, txn link, disable/enable, trash-to-Specific and new-card detection all work. Both CLI self-tests print ALL PASSED and specific_expiry_since was put back to 2026-11-24T18:22:39+00:00. Read-only GET checks on companies 588, 590 and 585 passed. One small UI bug: in the closed card's timeline, a 'Customer clicked the link · Not clicked yet' step shows after the 'Paid on the link sent outside' step.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "lib/linksends.php link_send_sync_outside / admin_link_send_delete", "issue": "Edge case: once an outside card is removed (outside=2), its link_sends row stops the sync from creating a new card. If the admin turns the Specific link back on and the customer tries again or pays, no new card appears in Links Sent to Customers. This may be intended."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Closed panel-copy card timeline (uid b0119242ce77bbfc)", "issue": "The brief expects 'Paid on the link sent outside' as the last timeline step. A 'Customer clicked the link - Not clicked yet' to-do step is shown after it. Cause: link_send_timeline() puts to-do rows (empty date) after the done rows. Fix: for closed sends, drop the to-do rows or mark them muted.", "selector": "[data-testid=ls-card-b0119242ce77bbfc]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Links Sent to Customers", "issues": ["The 'Sent outside · Payment pending' card (Penny Pending) has a green avatar, the same as paid cards. Amber would match its status.", "The 'Not opened' chip counts 1 for the closed panel copy, which was never emailed. This is a little confusing."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/test_sent_outside_ui.py", "/app/test_reports/pytest/sent_outside.xml"],
+  "action_items": [
+    "In link_send_timeline(), stop showing to-do steps after the closing step on closed cards, so 'Paid on the link sent outside' is the last step",
+    "Optional: decide whether a removed outside card (outside=2) should come back when the re-enabled link gets a new attempt",
+    "Optional: give pending outside cards an amber avatar"
+  ],
+  "critical_code_review_comments": [
+    "admin_linksends.php is 560 lines and linksends.php is 746 lines. linksends.php is over the 700-line limit, so consider splitting it.",
+    "Calling link_send_sync_outside() from ls_rows() on every page load and every 10 s frag refresh is fine at this size, but it scans every Specific link that has orders. Index orders.link_id and link_sends.link_id if they are not already indexed."
+  ],
+  "verified": [
+    "/admin/company/594/links/sent: 5 cards with the expected statuses. The 4 outside cards have data-outside=1 and the indigo pill '↗ Sent outside' (data-open=outside). The copy card shows 'Paid on the link sent outside'.",
+    "Stats: Sent 5, Email opened 0, Paid 2, Collected $666.66. Filter ls-filter-outside (?f=outside) shows the 4 outside cards. ls-filter-opened shows 0 cards and the ls-empty state.",
+    "Expanded outside cards: the first timeline step is 'Link sent outside the panel'. The side label is 'Specific link you shared outside the panel' and the URL is /qa-outside-ui/<token>, not /go/. The paid note ls-paid-note appears on the paid card. The decline box ls-decline and the edit form without a Payment link field, with ls-edit-outside-note, appear on the declined card.",
+    "Closed copy card: ls-closed-note says the link was switched off so nobody can pay twice. There is no trash button. ls-closed-txn opens /admin/company/594/txn/4329216bf7eb4b62 (HTTP 200).",
+    "Specific tab: only 'QA Unused specific' is listed, count 1. Sent tab count is 2 (declined + pending). The specific-outside-count hint links to /links/sent?f=outside.",
+    "Disable link on the declined card goes back to the Sent tab and the button reads 'Link disabled · enable'. Clicking again turns it back on ('Disable link').",
+    "Trash on the pending card: the confirm dialog appears, then the flash 'Removed. \"QA Pending outside\" is switched off and back under Specific Payment Links.' The card stays gone after reload. 'QA Pending outside' is back in the Specific tab with OFF.",
+    "After `php tests/seed_outside_qa.php order 242 failed`, a 'Sent outside · Declined' card for Late Customer late@example.com appears on reload and in ?frag=1. 'QA Unused specific' leaves the Specific tab. This was checked on reload only: the browser wait ran before the seed command, so the 10 s auto-refresh was not seen live.",
+    "Regression (GET only): 588 (3 outside cards) and 590 (2 outside cards) return 200. 585 returns 200, shows maxstoneoffice@gmail.com, and has statuses Paid x2, Payment pending, Sent outside · Paid. The General tab and the Send to customer form render. No PHP warnings.",
+    "Mobile view (390px): no horizontal overflow on the outside cards."
+  ],
+  "updated_files": ["/app/tests/test_sent_outside_ui.py"],
+  "success_rate": {"backend": "100%", "frontend": "95%"},
+  "seed_data_creation": "Company 594 only: one failed order on link 242 (Late Customer) from the brief's seed command. The pending outside card (uid c2534eb0e76e8f3c) was removed and link 239 is now OFF. Link 237 was disabled and then turned back on. The main agent cleans up company 594.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin session cookie farepay_sess=qaoutside8ff3a30d07f8c18a. QA company 594: send uids declined 1cfa565f98590482, paid 9500ae18ef565de0, pending c2534eb0e76e8f3c (removed), both d601c9b7a20a4e28, copy b0119242ce77bbfc. Run tests/test_sent_outside_ui.py with REACT_APP_BACKEND_URL and FAREPAY_SESS set. Staff-side views (staff_link_subtabs) were NOT tested because there was no staff session."
+}

@@ -36,7 +36,7 @@ function ls_in_filter(array $r, string $f): bool {
     $mailed = !link_send_is_outside($r['s']) || (int)$r['s']['email_count'] > 0; // a link sent outside has no email to open
     return match ($f) {
         'opened' => $mailed && (ls_opened($r['s']) || (bool)$r['orders']),
-        'unopened' => $mailed && !ls_opened($r['s']) && !$r['orders'],
+        'unopened' => $mailed && !ls_opened($r['s']) && !$r['orders'] && $sk !== 'closed',
         'declined' => $sk === 'declined',
         'problem' => $sk === 'bounced' || $sk === 'failed',
         'outside' => link_send_is_outside($r['s']),
@@ -238,7 +238,7 @@ function ls_card(array $company, array $r, string $openUid): string {
     $ini = strtoupper(implode('', array_map(fn($p) => mb_substr($p, 0, 1), array_slice(preg_split('/\s+/', $name) ?: ['?'], 0, 2))));
     $opened = ls_opened($s) || $orders;
     $bad = in_array($sk, ['declined', 'bounced', 'failed'], true);
-    $avatar = $sk === 'paid' || $sk === 'closed' || ($opened && !$bad) ? 'bg-emerald-500 text-white' : ($bad ? 'bg-rose-500 text-white' : 'bg-slate-200 text-slate-500');
+    $avatar = $out && $sk === 'pending' ? 'bg-amber-400 text-white' : ($sk === 'paid' || $sk === 'closed' || ($opened && !$bad) ? 'bg-emerald-500 text-white' : ($bad ? 'bg-rose-500 text-white' : 'bg-slate-200 text-slate-500'));
     $edge = $bad && $sk !== 'declined' ? 'border-l-rose-400' : ($opened ? 'border-l-emerald-500' : 'border-l-slate-300');
     $o = '<details class="group rounded-2xl bg-white border border-slate-100 border-l-4 ' . $edge . ' shadow-sm transition-shadow hover:shadow-md open:shadow-md' . ($openUid === $uid ? ' ring-2 ring-brand-300' : '') . '" data-uid="' . $uidH . '" data-opened="' . ($opened ? '1' : '0') . '" data-outside="' . ($out ? '1' : '0') . '" data-testid="ls-card-' . $uidH . '"' . ($openUid === $uid ? ' open' : '') . '>';
     $o .= '<summary class="list-none cursor-pointer select-none rounded-2xl p-4 flex flex-wrap sm:flex-nowrap items-center gap-x-3.5 gap-y-2 ' . ($opened ? 'bg-emerald-50/40' : '') . '" data-testid="ls-card-summary-' . $uidH . '">';
@@ -508,6 +508,7 @@ function admin_link_send_delete(array $company, int $sid): void {
     if (link_send_is_outside($s)) {
         // The card stays hidden (so it is not added back); the Specific link is switched off and returns to its tab.
         db()->prepare('UPDATE link_sends SET outside=2 WHERE id=?')->execute([$sid]);
+        link_send_event($sid, 'removed', 'Removed from Links Sent to Customers; Specific link switched off');
         db()->prepare("UPDATE payment_links SET active=0 WHERE id=? AND link_kind='specific'")->execute([(int)$s['link_id']]);
         flash_set('success', 'Removed. "' . $s['title'] . '" is switched off and back under Specific Payment Links.');
         redirect($back);

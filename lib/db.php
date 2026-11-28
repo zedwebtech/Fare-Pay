@@ -169,7 +169,7 @@ function db_sqlite_fresh_copy_guard(): void {
 
 /* Schema + seed run once per code version per database (marker file in data/), not on
  * every request: ~70 DDL/PRAGMA statements per page load added up on shared hosting. */
-const DB_SCHEMA_VERSION = 42;
+const DB_SCHEMA_VERSION = 43;
 function db_init(): void {
     if (!db_is_mysql()) {
         // SQLite: the version lives inside the database file itself, so a database copied in from a
@@ -619,6 +619,7 @@ function db_create_schema_sqlite(): void {
     // Hot-path indexes so lookups stay fast as data grows (idempotent).
     $db->exec('CREATE INDEX IF NOT EXISTS idx_orders_uid ON orders(uid)');
     $db->exec('CREATE INDEX IF NOT EXISTS idx_orders_company ON orders(company_id)');
+    $db->exec('CREATE INDEX IF NOT EXISTS idx_orders_link ON orders(link_id)');
     $db->exec('CREATE INDEX IF NOT EXISTS idx_docs_order ON documents(order_uid)');
     $db->exec('CREATE INDEX IF NOT EXISTS idx_docs_company ON documents(company_id)');
     $db->exec('CREATE INDEX IF NOT EXISTS idx_mq_status ON mail_queue(status)');

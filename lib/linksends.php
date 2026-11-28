@@ -118,6 +118,8 @@ function link_send_sync_outside(int $cid = 0): int {
         db()->prepare('INSERT INTO link_send_events (send_id, type, at, note, ref) VALUES (?,?,?,?,?)')->execute([$sid, 'outside', $first, 'You shared this Specific link outside the panel (your own email, chat or text). It showed up here when the customer opened it and tried to pay.', '']);
         $n++;
     }
+    // A removed card comes back when the customer tries again after the link was switched back on.
+    db()->exec("UPDATE link_sends SET outside=1 WHERE outside=2" . ($cid > 0 ? ' AND company_id=' . $cid : '') . " AND EXISTS (SELECT 1 FROM orders o WHERE o.link_id=link_sends.link_id AND o.created_at>(SELECT MAX(e.at) FROM link_send_events e WHERE e.send_id=link_sends.id AND e.type='removed'))");
     $q = db()->query("SELECT c.id, b.expired_at, b.paid_order_uid FROM link_sends s JOIN payment_links c ON c.id=s.link_id JOIN payment_links b ON b.id=s.base_link_id JOIN orders o ON o.uid=b.paid_order_uid AND o.link_id=b.id WHERE s.kind='specific' AND c.link_kind='sent' AND COALESCE(c.expired_at,'')=''" . ($cid > 0 ? ' AND s.company_id=' . $cid : ''));
     $up = db()->prepare("UPDATE payment_links SET active=0, expired_at=?, paid_order_uid=? WHERE id=? AND COALESCE(expired_at,'')=''");
     foreach ($q->fetchAll() as $r) { $up->execute([(string)$r['expired_at'], (string)$r['paid_order_uid'], (int)$r['id']]); $n++; }
@@ -583,6 +585,7 @@ function link_send_timeline(array $s, array $orders): array {
         elseif ($type === 'created') $t[] = [$e['at'], '&#128279;', 'Payment link created', ($emails && str_contains((string)$e['note'], 'no email') ? 'Payment link created (saved first, emailed later)' : (string)$e['note']) . ((int)($s['staff_id'] ?? 0) > 0 ? ' · by ' . ls_staff_username((int)$s['staff_id']) : ' · by admin'), 'done'];
         elseif ($type === 'bounced') $t[] = [$e['at'], '&#8617;', 'Email bounced back', (string)$e['note'], 'bad'];
         elseif ($type === 'edited') $t[] = [$e['at'], '&#9998;', 'Details edited', (string)$e['note'], 'done'];
+        elseif ($type === 'removed') $t[] = [$e['at'], '&#128465;', 'Removed from this list', (string)$e['note'] . ' - back here because the customer tried again', 'muted'];
     }
     // Emails: sent -> delivered, one pair per email.
     $emailOf = function (string $at) use ($emails): int { $n = 0; foreach ($emails as $i => $e) if ((string)$e['at'] <= $at) $n = $i + 1; return $n; };
@@ -657,12 +660,13 @@ function link_send_timeline(array $s, array $orders): array {
         $st = (string)$paidRow['status'];
         $t[] = [(string)(($paidRow['paid_at'] ?? '') ?: $paidRow['created_at']), '&#127881;', 'Payment completed', money((float)$paidRow['amount'], (string)$paidRow['currency']) . ' paid · added to All Customers' . ($pc !== '' ? ' under prefix ' . $pc : '') . ($st !== 'paid' ? ' · now ' . status_label($st) : ''), 'paid', (string)$paidRow['uid']];
     } elseif ($c = link_send_closed($s)) {
+        $closed = true;
         $t[] = [$c['at'], '&#127881;', $c['label'], 'This Specific link was paid ' . ($c['ref'] !== '' ? 'on the link you sent the customer outside the panel' : 'straight in PayPal (invoice / send money)') . ', so this link was switched off - nobody can pay it twice.', 'paid', $c['ref']];
     } else {
         $t[] = ['', '&#127881;', 'Payment completed', $orders ? 'Not paid yet' : 'Waiting for the customer to pay', 'todo'];
     }
     $done = array_values(array_filter($t, fn($r) => (string)$r[0] !== ''));
-    $todo = array_values(array_filter($t, fn($r) => (string)$r[0] === ''));
+    $todo = !empty($closed) ? [] : array_values(array_filter($t, fn($r) => (string)$r[0] === '')); // closed: nothing left to wait for
     usort($done, fn($a, $b) => strcmp((string)$a[0], (string)$b[0]));
     return array_merge($done, $todo);
 }
